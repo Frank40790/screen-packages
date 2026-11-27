@@ -1,0 +1,32 @@
+<style>
+  h2 { margin: 8px 0 4px; color: #fff; font: 800 44px/1 Helvetica, Arial, sans-serif; text-align: center; overflow-wrap: anywhere }
+  #now { text-align: center; min-height: 1.5em; margin-bottom: 28px }
+  form { margin: 0 }
+  .units { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 24px 0 }
+  .units button { background: #000; color: #b4b4b4; border: 1px solid #6a6a6a }
+  .units button[aria-pressed=true] { color: #fff; border-color: #fff }
+  #credit { text-align: center; font-size: 13px; color: #8a8a8a }
+</style>
+<h2 id="place">Weather</h2>
+<p id="now" aria-live="polite">Loading</p>
+<input id="city" maxlength="40" placeholder="City" aria-label="City" autocorrect="off">
+<button id="set" style="margin-top:12px">Show this city</button>
+<div class="units"><button data-unit="C">Celsius</button><button data-unit="F">Fahrenheit</button></div>
+<p id="credit">Weather data by Open-Meteo.com</p>
+<script>
+  var $ = function (id) { return document.getElementById(id) }, filled = false;
+  var units = document.querySelectorAll('[data-unit]');
+  function show(s) {
+    $('place').textContent = s.place || s.city;
+    $('now').textContent = !s.wifi ? 'The screen is not on Wi-Fi. Connect it in Settings.'
+      : s.problem ? s.problem
+      : s.words ? s.temperature + '° ' + s.unit + ', ' + s.words : 'Loading';
+    for (var i = 0; i < units.length; i++) units[i].setAttribute('aria-pressed', units[i].dataset.unit === s.unit);
+    if (!filled) { filled = true; $('city').value = s.city; }
+  }
+  function set() { $('city').blur(); hub.send('city', $('city').value).then(show, function () {}); }
+  $('set').onclick = set;
+  $('city').onkeydown = function (e) { if (e.key === 'Enter') set(); };
+  for (var i = 0; i < units.length; i++) units[i].onclick = function () { hub.send('unit', this.dataset.unit).then(show, function () {}); };
+  hub.poll('state', 1000, show);
+</script>

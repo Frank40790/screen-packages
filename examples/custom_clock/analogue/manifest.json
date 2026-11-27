@@ -1,0 +1,8 @@
+{
+  "id": "analogue",
+  "name": "Analogue",
+  "version": "1.0",
+  "api": 1,
+  "kind": "face",
+  "uses": ["time"]
+}

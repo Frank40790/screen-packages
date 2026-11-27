@@ -1,0 +1,8 @@
+{
+  "id": "traffic",
+  "name": "Traffic",
+  "version": "1.0",
+  "api": 1,
+  "kind": "function",
+  "uses": ["network", "system"]
+}

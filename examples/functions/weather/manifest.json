@@ -1,0 +1,9 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.1",
+  "api": 1,
+  "kind": "function",
+  "uses": ["internet", "system"],
+  "sites": ["api.open-meteo.com", "geocoding-api.open-meteo.com"]
+}

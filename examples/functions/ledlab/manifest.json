@@ -1,0 +1,8 @@
+{
+  "id": "ledlab",
+  "name": "LED Lab",
+  "version": "1.0",
+  "api": 1,
+  "kind": "function",
+  "uses": ["led", "system"]
+}
