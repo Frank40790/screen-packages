@@ -1,0 +1,51 @@
+# Zips the packages in examples/ and publishes them with a catalogue on GitHub Pages, so the hub
+# can browse and update them: Functions or Watch face, Browse, then
+#   https://<user>.github.io/<repo>/index.json
+# Turn it on once in the repo: Settings, Pages, Source: GitHub Actions.
+
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/**"
+      - "tools/pack.py"
+      - ".github/workflows/packages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  # Two jobs, as in GitHub's own Pages template: the deploy job starts only once the build
+  # job has finished, so the artifact it looks for is there.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Zip the packages
+        run: python3 tools/pack.py --out dist
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
