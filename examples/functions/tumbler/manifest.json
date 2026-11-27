@@ -1,0 +1,8 @@
+{
+  "id": "tumbler",
+  "name": "Tumbler",
+  "version": "1.0",
+  "api": 1,
+  "kind": "function",
+  "uses": ["motion", "system", "led"]
+}
