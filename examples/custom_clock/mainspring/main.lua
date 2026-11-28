@@ -7,8 +7,8 @@
 --   balance wheel, which swings wider with more power, and stops with none.
 -- The indicator light: as bright as the power left, green when on time, turning red behind.
 
-local RESERVES = { ["10 minutes"] = 600, ["1 hour"] = 3600, ["6 hours"] = 6 * 3600, ["24 hours"] = 24 * 3600 }
-local RESERVE_NAMES = { "10 minutes", "1 hour", "6 hours", "24 hours" }
+local RESERVES = { ["10 seconds"] = 10, ["1 minute"] = 60, ["10 minutes"] = 600, ["1 hour"] = 3600, ["6 hours"] = 6 * 3600, ["24 hours"] = 24 * 3600 }
+local RESERVE_NAMES = { "10 seconds", "1 minute", "10 minutes", "1 hour", "6 hours", "24 hours" }
 local SLOW = 0.25             -- below this much power the watch starts to lose time
 local WIND = 0.004            -- power for each g of shaking, beyond the stillness
 local STILL = 0.35            -- how much the sensor changes when it is only held
