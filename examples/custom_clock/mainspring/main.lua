@@ -1,23 +1,26 @@
 -- Mainspring: an antique hand-wound watch. Shake it to wind the spring.
 --   The gauge at the top is the power left in the spring.
 --   As the spring runs low, the watch runs slow and falls behind; when it is empty it stops.
---   The jewel at 3 shows how far behind it is: green on time, red behind.
+--   Under the jewel at 3 is how far behind it is, when it is behind.
 --   Wind it from empty and it is set to the right time again, as you would set a real one.
 --   Through the window at 6 is the spring itself, tighter the more it is wound, and at 9 the
---   balance wheel, which swings wider with more power, and stops with none.
--- The indicator light: as bright as the power left, green when on time, turning red behind.
+--   balance wheel, which swings wider with more power, and stops with none. When it has
+--   stopped, a winding arrow in the window at 6 rocks to and fro: shake it.
+-- The power shows in colour, on the gauge, the jewel and the indicator light: green when well
+-- wound, then orange, then red as it runs down. The light is brighter the more power is left.
 
 local RESERVES = { ["10 seconds"] = 10, ["1 minute"] = 60, ["10 minutes"] = 600, ["1 hour"] = 3600, ["6 hours"] = 6 * 3600, ["24 hours"] = 24 * 3600 }
 local RESERVE_NAMES = { "10 seconds", "1 minute", "10 minutes", "1 hour", "6 hours", "24 hours" }
 local SLOW = 0.25             -- below this much power the watch starts to lose time
 local WIND = 0.004            -- power for each g of shaking, beyond the stillness
 local STILL = 0.35            -- how much the sensor changes when it is only held
-local BEATS = 6               -- the second hand ticks six times a second, as a real watch does
+local BEATS = 6               -- in Tick, the second hand steps six times a second, as a real watch does
 
 saved.power = type(saved.power) == "number" and math.max(0, math.min(1, saved.power)) or 1
 saved.lag = type(saved.lag) == "number" and saved.lag or 0
 saved.reserve = RESERVES[saved.reserve] and saved.reserve or "1 hour"
 if saved.light == nil then saved.light = true end
+if saved.seconds ~= "Tick" then saved.seconds = "Sweep" end  -- the second hand: Sweep or Tick
 
 local CREAM = ui.rgb(238, 228, 205)
 local CREAM_EDGE = ui.rgb(214, 198, 166)
@@ -28,7 +31,9 @@ local GOLD_DARK = ui.rgb(110, 80, 36)
 local GOLD_LIGHT = ui.rgb(246, 218, 146)
 local STEEL = ui.rgb(38, 60, 150)       -- blued steel, for the hands
 local RED = ui.rgb(176, 42, 30)
-local GREEN = ui.rgb(40, 140, 70)
+local GREEN = ui.rgb(50, 150, 70)
+local ORANGE = ui.rgb(226, 132, 30)
+local ALERT = ui.rgb(220, 50, 36)        -- the winding arrow, brighter than the ink red
 local BRASS = ui.rgb(190, 150, 80)
 local SHADOW = ui.rgb(40, 32, 26)
 
@@ -59,15 +64,21 @@ end
 local function lagText()
   if power <= 0 and not setting then return "STOPPED" end
   local behind = math.floor(lag + 0.5)
-  if behind < 5 then return "ON TIME" end
+  if behind < 5 then return "" end  -- on time: nothing to say
   if behind < 60 then return "-" .. behind .. " S" end
   if behind < 3600 then return "-" .. math.floor(behind / 60) .. " MIN" end
   return string.format("-%.1f H", behind / 3600)
 end
 
--- 0 on time to 1 badly behind (ten minutes or more).
-local function wrongness()
-  return math.max(0, math.min(1, (lag - 5) / 600))
+-- The colour of the power left, from green when full, through orange at half, to red.
+local function powerMix(p, green, orange, red)
+  if p >= 0.5 then return green, orange, (p - 0.5) / 0.5 end
+  return orange, red, p / 0.5
+end
+
+local function powerColor()
+  local high, low, k = powerMix(power, GREEN, ORANGE, RED)
+  return ui.mix(low, high, k)
 end
 
 -- ---------- Each frame ----------
@@ -120,11 +131,12 @@ function update()
   end
 
   if saved.light then
-    local w = 0.03 + 0.6 * power
-    if power <= 0 then w = 0.08 * (0.5 + 0.5 * math.sin(clock * 3)) end
+    local w = 0.12 + 0.5 * power
+    if power <= 0 then w = 0.1 * (0.5 + 0.5 * math.sin(clock * 3)) end
     if winding > 0 then w = math.min(1, w + 0.25) end
-    local bad = power <= 0 and 1 or wrongness()
-    led.set(255 * bad * w, 255 * (1 - bad) * w, 30 * (1 - bad) * w)
+    local high, low, k = powerMix(power, { 40, 255, 40 }, { 255, 120, 0 }, { 255, 20, 10 })
+    local function blend(i) return (low[i] + (high[i] - low[i]) * k) * w end
+    led.set(blend(1), blend(2), blend(3))
   end
 end
 
@@ -178,8 +190,7 @@ local function drawReserve()
   local cx, cy = 120, 74
   local from, to = -70, 70
   ui.arc(cx, cy, 24, 4, from, to, CREAM_EDGE)
-  local low = power < SLOW
-  if power > 0 then ui.arc(cx, cy, 24, 4, from, from + (to - from) * power, low and RED or GOLD_DARK) end
+  if power > 0 then ui.arc(cx, cy, 24, 4, from, from + (to - from) * power, powerColor()) end
   for i = 0, 4 do
     local x1, y1 = point(cx, cy, from + (to - from) * i / 4, 25)
     local x2, y2 = point(cx, cy, from + (to - from) * i / 4, 29)
@@ -188,7 +199,7 @@ local function drawReserve()
   local nx, ny = point(cx, cy, from + (to - from) * power, 19)
   ui.stroke(cx, cy, nx, ny, 2, STEEL)
   ui.circle(cx, cy, 3, STEEL)
-  ui.write(cx, cy + 10, "RESERVE", 1, low and RED or FAINT_INK)
+  ui.write(cx, cy + 10, "RESERVE", 1, FAINT_INK)
 end
 
 -- The window at 6: the mainspring coiled in its barrel, more turns packed in the more it is wound.
@@ -210,6 +221,16 @@ local function drawSpring()
   end
   ui.circle(cx, cy, 4, BRASS)
   ui.circle(cx, cy, 1.5, SHADOW)
+  if power <= 0 and not setting then
+    -- stopped: a winding arrow round the barrel, rocking to and fro as if being shaken
+    local tilt = 14 * math.sin(clock * 9)
+    ui.arc(cx, cy, 16, 3, tilt + 40, tilt + 320, ALERT)
+    local tx, ty = point(cx, cy, tilt + 320, 14.5)
+    local ox, oy = point(0, 0, tilt + 320, 1)      -- out from the middle
+    local fx, fy = point(0, 0, tilt + 410, 1)      -- onwards, round the circle
+    ui.stroke(tx + 5 * fx, ty + 5 * fy, tx + 6 * ox, ty + 6 * oy, 3, ALERT)
+    ui.stroke(tx + 5 * fx, ty + 5 * fy, tx - 6 * ox, ty - 6 * oy, 3, ALERT)
+  end
 end
 
 -- The window at 9: the balance wheel and its hairspring.
@@ -233,15 +254,15 @@ local function drawBalance()
   ui.circle(cx, cy, 2.5, RED)  -- a ruby jewel at the pivot
 end
 
--- At 3: a jewel, green on time and red behind, and how far behind.
+-- At 3: a jewel in the colour of the power left, and how far behind, when it is.
 local function drawLag()
   local cx, cy = 171, 112
-  local bad = power <= 0 and 1 or wrongness()
-  local color = ui.mix(GREEN, RED, bad)
+  local color = powerColor()
   ui.circle(cx, cy, 6, GOLD_DARK)
   ui.circle(cx, cy, 4.5, color)
   ui.circle(cx - 1.5, cy - 1.5, 1.5, ui.mix(color, ui.WHITE, 0.6))
-  ui.write(cx, cy + 15, lagText(), 1, bad > 0.05 and RED or INK)
+  local words = lagText()
+  if words ~= "" then ui.write(cx, cy + 15, words, 1, INK) end
 end
 
 -- A Breguet hand: a slim shaft, a hollow moon near the tip, and a fine point.
@@ -262,9 +283,9 @@ local function drawHands()
   if power <= 0 and not setting then shown = math.floor(shown) end
   local h = shown / 3600
   local m = (shown % 3600) / 60
-  -- the second hand ticks in beats, unless it is being set
+  -- the second hand sweeps, or ticks in beats if chosen (not while it is being set)
   local s = shown % 60
-  if not setting then s = math.floor(s * BEATS) / BEATS end
+  if saved.seconds == "Tick" and not setting then s = math.floor(s * BEATS) / BEATS end
 
   breguet(h * 30, 38, 54, 3.5)
   breguet(m * 6, 62, 92, 2.5)
@@ -282,11 +303,6 @@ function draw()
   drawSpring()
   drawBalance()
   drawLag()
-  if power <= 0 and not setting and math.sin(clock * 4) > -0.2 then
-    ui.write(120, 136, "SHAKE TO WIND", 1, RED)
-  elseif winding > 0 then
-    ui.write(120, 136, "WINDING", 1, GOLD_DARK)
-  end
   drawHands()
 end
 
@@ -295,8 +311,9 @@ end
 function web()
   return {
     { "Power", math.floor(power * 100 + 0.5) .. "%" },
-    { "Time", lagText() == "ON TIME" and "On time" or lagText():lower() },
+    { "Time", lagText() == "" and "On time" or lagText():lower() },
     { "Power reserve", id = "reserve", choice = saved.reserve, options = RESERVE_NAMES },
+    { "Second hand", id = "seconds", choice = saved.seconds, options = { "Sweep", "Tick" } },
     { "Indicator light", id = "light", switch = saved.light },
     { "Wind fully", id = "wind", button = true },
     { "Set the time", id = "set", button = true },
@@ -306,6 +323,8 @@ end
 function message(name, value)
   if name == "reserve" and RESERVES[value] then
     saved.reserve = value
+  elseif name == "seconds" and (value == "Sweep" or value == "Tick") then
+    saved.seconds = value
   elseif name == "light" then
     saved.light = value == true
     if not saved.light then led.set(0, 0, 0) end
