@@ -1,8 +1,11 @@
 -- LED Lab: play with the indicator light. Choose a mode, colours, brightness and speed on the
 -- phone, or on the screen:
---   Tap the middle      the next mode
---   Tap the outer ring  choose that colour, from the wheel round the edge
---   Shake               surprise me: a mode and colours at random
+--   Tap the outer ring      choose that colour, from the wheel round the edge
+--   Tap the light           on or off
+--   Tap  -  or  +           less or more of the setting named at the top
+--   Tap the name at the top the next setting: brightness, speed, saturation, second colour
+--   Tap left or right of the mode name   the mode before or after
+--   Shake                   surprise me: a mode and colours at random
 -- A sleep timer on the phone fades the light out. It goes back to what the hub shows when it closes.
 
 local MODES = { "Solid", "Breathe", "Fade", "Rainbow", "Blink", "Candle", "Heartbeat", "Party", "Police", "Storm", "Firefly" }
@@ -59,6 +62,16 @@ local note, noteFor = nil, 0             -- a word on the screen for a moment
 local picked = 0                         -- seconds the colour marker stays big after a tap
 
 local ax, ay, az, shakeWait = nil, nil, nil, 0
+
+-- What - and + change on the screen, in turn.
+local ADJUST = {
+  { id = "brightness", name = "BRIGHTNESS", words = "Brightness", step = 10, low = 0, high = 100, unit = "%" },
+  { id = "speed", name = "SPEED", words = "Speed", step = 1, low = 1, high = 10, unit = "" },
+  { id = "saturation", name = "SATURATION", words = "Saturation", step = 10, low = 0, high = 100, unit = "%" },
+  { id = "hue2", name = "2ND COLOUR", words = "Second colour", step = 15, low = 0, high = 360, wrap = true },
+}
+local adjust = 1
+local pressed = { minus = 0, plus = 0, left = 0, right = 0, top = 0 }  -- seconds each control stays lit
 
 -- Hue 0 to 360, saturation and value 0 to 1, to 0 to 255 each.
 local function hsv(h, s, v)
@@ -170,6 +183,7 @@ function update()
   seconds = seconds + dt
   noteFor = math.max(0, noteFor - dt)
   picked = math.max(0, picked - dt)
+  for k, v in pairs(pressed) do pressed[k] = math.max(0, v - dt) end
 
   -- Shake for a surprise.
   if motion then
@@ -205,19 +219,73 @@ function update()
   r, g, b = hsv(hue, sat, 1)  -- the colour itself, for the screen
 end
 
+-- ---------- The controls on the screen ----------
+
+local function usable(a)
+  if a.id == "speed" then return not SPEEDLESS[saved.mode] end
+  if a.id == "hue2" then return saved.mode == "Fade" end
+  return true
+end
+
+local function adjusting()
+  if not usable(ADJUST[adjust]) then adjust = 1 end
+  return ADJUST[adjust]
+end
+
+local function valueText(a)
+  if a.id == "hue2" then return math.floor(saved.hue2) .. "" end
+  return math.floor(saved[a.id] + 0.5) .. a.unit
+end
+
+local function nextSetting()
+  repeat adjust = adjust % #ADJUST + 1 until usable(ADJUST[adjust])
+  local a = ADJUST[adjust]
+  say(a.words .. "  " .. valueText(a))
+end
+
+local function nudge(sign)
+  local a = adjusting()
+  local v = saved[a.id] + sign * a.step
+  if a.wrap then
+    v = v % 360
+  else
+    v = math.max(a.low, math.min(a.high, v))
+  end
+  saved[a.id] = v
+  if a.id == "brightness" and v > 0 then saved.on = true end
+  say(a.words .. "  " .. valueText(a))
+end
+
+local function stepMode(way)
+  for i, name in ipairs(MODES) do
+    if name == saved.mode then
+      setMode(MODES[(i - 1 + way) % #MODES + 1])
+      return
+    end
+  end
+end
+
 function tap(x, y)
   local dx, dy = x - 120, y - 120
   if dx * dx + dy * dy > 84 * 84 then  -- the colour wheel round the edge
     saved.hue = math.floor((math.deg(math.atan(dx, -dy)) + 360) % 360)
     saved.on = true
     picked = 1
-    return
-  end
-  for i, name in ipairs(MODES) do
-    if name == saved.mode then
-      setMode(MODES[i % #MODES + 1])
-      return
-    end
+  elseif y < 64 then                    -- the name of the setting
+    pressed.top = 0.25
+    nextSetting()
+  elseif y < 140 and math.abs(dx) > 44 then
+    local sign = dx < 0 and -1 or 1
+    pressed[sign < 0 and "minus" or "plus"] = 0.25
+    nudge(sign)
+  elseif y < 140 then                   -- the light itself
+    saved.on = not saved.on
+    if saved.on and saved.brightness == 0 then saved.brightness = 50 end
+    say(saved.on and "On" or "Off")
+  else                                  -- the mode name
+    local way = dx < 0 and -1 or 1
+    pressed[way < 0 and "left" or "right"] = 0.25
+    stepMode(way)
   end
 end
 
@@ -248,13 +316,37 @@ local function drawWheel()
   ui.circle(x, y, size - 2.5, ui.rgb(r, g, b))
 end
 
--- The brightness: an arc over the top, filled as far as the slider.
-local function drawBrightness(shown)
+-- The setting that - and + change: its name, and an arc over the top filled as far as it goes.
+local function drawSetting(shown)
+  local a = adjusting()
+  local p = (saved[a.id] - a.low) / (a.high - a.low)
+  local color = shown
+  if a.id == "hue2" then
+    local cr, cg, cb = hsv(saved.hue2, saved.saturation / 100, 1)
+    color = ui.rgb(cr, cg, cb)
+    local x, y = point(114, saved.hue2)  -- and its own bead on the wheel
+    ui.circle(x, y, 5, ui.GREY)
+    ui.circle(x, y, 3, color)
+  end
   ui.arc(120, 120, 106, 3, -50, 50, ui.DARK)
-  local p = saved.brightness / 100
-  if p > 0 then ui.arc(120, 120, 106, 3, -50, -50 + 100 * p, saved.on and shown or ui.DIM) end
+  if p > 0 then ui.arc(120, 120, 106, 3, -50, -50 + 100 * p, saved.on and color or ui.DIM) end
   local x, y = point(104.5, -50 + 100 * p)
   ui.circle(x, y, 3, saved.on and ui.WHITE or ui.DIM)
+  ui.label(42, a.name .. "  " .. valueText(a), pressed.top > 0 and ui.WHITE or ui.GREY)
+end
+
+-- A round - or + button.
+local function drawButton(x, y, plus, lit)
+  ui.circle(x, y, lit and 17 or 15, lit and ui.DIM or ui.DARK)
+  ui.stroke(x - 6, y, x + 6, y, 2.5, ui.WHITE)
+  if plus then ui.stroke(x, y - 6, x, y + 6, 2.5, ui.WHITE) end
+end
+
+-- A small arrow either side of the mode name: < or >.
+local function drawChevron(x, y, way, lit)
+  local color = lit and ui.WHITE or ui.DIM
+  ui.stroke(x + way * 4, y - 6, x - way * 3, y, 2.5, color)
+  ui.stroke(x - way * 3, y, x + way * 4, y + 6, 2.5, color)
 end
 
 -- The light itself: a glowing orb, its halo spreading as it gets brighter.
@@ -266,6 +358,7 @@ local function drawOrb(shown)
   end
   ui.circle(cx, cy, 32, ui.mix(ui.BLACK, shown, 0.15 + 0.85 * level))
   ui.circle(cx - 10, cy - 11, 7, ui.mix(ui.mix(ui.BLACK, shown, 0.15 + 0.85 * level), ui.WHITE, 0.35 * glow))
+  if not saved.on then ui.write(cx, cy, "OFF", 1, ui.GREY) end
 end
 
 -- Which mode: a dot for each, along a curve at the bottom.
@@ -285,11 +378,15 @@ function draw()
   ui.rect(0, 0, 240, 240, ui.BLACK)
   local shown = ui.rgb(r, g, b)
   drawWheel()
-  drawBrightness(shown)
+  drawSetting(shown)
   drawOrb(shown)
+  drawButton(52, 104, false, pressed.minus > 0)
+  drawButton(188, 104, true, pressed.plus > 0)
   if sleepAt then
-    ui.label(42, "SLEEP " .. math.ceil((sleepAt - seconds) / 60) .. " MIN", ui.GREY)
+    ui.label(60, "SLEEP " .. math.ceil((sleepAt - seconds) / 60) .. " MIN", ui.DIM)
   end
+  drawChevron(56, 164, -1, pressed.left > 0)
+  drawChevron(184, 164, 1, pressed.right > 0)
   ui.heading(164, saved.mode, ui.WHITE)
   local words = noteFor > 0 and note or (saved.on and ABOUT[saved.mode] or "Light off")
   ui.text(188, words, noteFor > 0 and ui.LIGHT or ui.GREY)
