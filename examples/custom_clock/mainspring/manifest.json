@@ -1,0 +1,8 @@
+{
+  "id": "mainspring",
+  "name": "Mainspring",
+  "version": "1.0",
+  "api": 1,
+  "kind": "face",
+  "uses": ["time", "motion", "system", "led"]
+}
