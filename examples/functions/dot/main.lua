@@ -1,25 +1,309 @@
--- A dot that is controlled from the package's own page on the phone.
+-- Dot: a little jelly creature, looked after from the package's own page on the phone.
+--   Tap near it     it hops over to have a look
+--   Tap on it       it giggles
+--   Leave it        it gets sleepy, and falls asleep: tap to wake it
+--   Shake           it gets dizzy
+--   Feed (phone)    a snack drops in, and it chases it
 
-saved.size = saved.size or 40  -- what is in saved is kept for next time
+saved.size = math.max(15, math.min(70, saved.size or 40))  -- what is in saved is kept for next time
 saved.color = saved.color or { 127, 163, 91 }
+saved.snacks = saved.snacks or 0
 local taps = 0
 
-function tap(x, y)
-  taps = taps + 1
+local HOME_X, HOME_Y = 120, 124
+local INK = ui.rgb(24, 26, 30)
+local BLUSH = ui.rgb(255, 130, 150)
+local HEART = ui.rgb(255, 90, 120)
+local CRUMB = ui.rgb(240, 190, 90)
+
+local x, y, vx, vy = HOME_X, HOME_Y, 0, 0
+local wobble = 0        -- how much it jiggles, 0 to 1
+local puff = 0          -- a little bigger just after eating
+local lookX, lookY = HOME_X, HOME_Y + 40
+local mood = "happy"    -- happy, giggle, surprised, sleepy, asleep, dizzy, hungry
+local moodFor = 0       -- seconds left of a passing mood
+local idle = 0          -- seconds since anything happened
+local blinkIn = 3
+local blinking = 0
+local clock = 0
+local last = system.millis()
+local crumb             -- { x, y, vy } while there is a snack
+local bits = {}         -- hearts, sparkles and z's, floating away
+local ripples = {}
+local ax, ay, az
+local bodyColor = ui.WHITE  -- for the eyelids
+
+local function feel(name, seconds)
+  mood, moodFor = name, seconds or 0
+  idle = 0
 end
 
--- From page.html. Whatever is returned goes back to the page.
-function message(name, value)
-  if name == "size" then
-    saved.size = math.max(5, math.min(90, value))
-  elseif name == "color" then
-    saved.color = value
-  elseif name == "reset" then
-    taps = 0
+local function add(kind, px, py, pvx, pvy, life)
+  bits[#bits + 1] = { kind = kind, x = px, y = py, vx = pvx, vy = pvy, life = life, all = life }
+end
+
+local function size() return saved.size * (1 + 0.18 * puff) end
+
+-- ---------- What it does ----------
+
+local function hop(tx, ty)
+  local dx, dy = tx - x, ty - y
+  local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+  local strength = math.min(420, d * 4.5)
+  vx, vy = vx + dx / d * strength, vy + dy / d * strength
+  wobble = 1
+end
+
+function tap(tx, ty)
+  taps = taps + 1
+  ripples[#ripples + 1] = { x = tx, y = ty, age = 0 }
+  lookX, lookY = tx, ty
+  local wasAsleep = mood == "asleep" or mood == "sleepy"
+  if (tx - x) ^ 2 + (ty - y) ^ 2 < size() ^ 2 then
+    if wasAsleep then
+      feel("surprised", 1)
+    else
+      feel("giggle", 1.3)
+      for _ = 1, 3 do add("heart", x + math.random(-10, 10), y - size() * 0.6, math.random(-25, 25), -40 - math.random() * 30, 1.4) end
+    end
+    wobble = 1
+  else
+    feel(wasAsleep and "surprised" or "happy", wasAsleep and 0.8 or 0)
+    hop(tx, ty)
   end
-  return { size = saved.size, taps = taps }
+end
+
+local function feed()
+  crumb = { x = math.random(50, 190), y = 20, vy = 0, sway = math.random() * 6 }
+  feel("hungry")
+end
+
+local function updateCrumb(dt)
+  if not crumb then return end
+  -- it floats down, swaying, and stops halfway if not caught
+  crumb.vy = math.min(50, crumb.vy + 60 * dt)
+  if crumb.y < 190 then crumb.y = crumb.y + crumb.vy * dt end
+  crumb.x = crumb.x + math.sin(clock * 2 + crumb.sway) * 20 * dt
+  lookX, lookY = crumb.x, crumb.y
+  local dx, dy = crumb.x - x, crumb.y - y
+  local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+  vx, vy = vx + dx / d * 520 * dt, vy + dy / d * 520 * dt
+  if d < size() * 0.8 then
+    crumb = nil
+    saved.snacks = saved.snacks + 1
+    puff, wobble = 1, 1
+    feel("giggle", 1.4)
+    for i = 1, 6 do
+      local a = i * math.pi / 3
+      add("spark", x, y, math.cos(a) * 70, math.sin(a) * 70, 0.6)
+    end
+  end
+end
+
+local function updateBody(dt)
+  if not crumb then  -- a soft spring home
+    vx = vx + (HOME_X - x) * 7 * dt
+    vy = vy + (HOME_Y - y) * 7 * dt
+  end
+  local drag = math.max(0, 1 - 3.2 * dt)
+  vx, vy = vx * drag, vy * drag
+  x, y = x + vx * dt, y + vy * dt
+  -- stay on the round screen
+  local dx, dy = x - 120, y - 120
+  local room = 112 - size()
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d > room then
+    x, y = 120 + dx / d * room, 120 + dy / d * room
+    local out = (vx * dx + vy * dy) / d
+    vx, vy = vx - 1.8 * out * dx / d, vy - 1.8 * out * dy / d
+    wobble = math.max(wobble, 0.8)
+  end
+  wobble = math.max(0, wobble - dt * 0.9)
+  puff = math.max(0, puff - dt * 0.6)
+end
+
+local function updateMood(dt)
+  idle = idle + dt
+  if moodFor > 0 then
+    moodFor = moodFor - dt
+    if moodFor <= 0 then mood = crumb and "hungry" or "happy" end
+  elseif not crumb then
+    if idle > 40 and mood ~= "asleep" then
+      mood = "asleep"
+    elseif idle > 25 and idle <= 40 then
+      mood = "sleepy"
+    end
+  end
+  if mood == "asleep" and math.random() < dt * 0.8 then
+    add("z", x + size() * 0.5, y - size() * 0.6, 12, -22, 2.2)
+  end
+  -- blinking, and the eyes wandering when there is nothing to look at
+  blinkIn = blinkIn - dt
+  if blinkIn <= 0 then blinking, blinkIn = 0.14, 2.5 + math.random() * 4 end
+  blinking = math.max(0, blinking - dt)
+  if idle > 3 and not crumb and math.random() < dt * 0.5 then
+    lookX, lookY = x + math.random(-60, 60), y + math.random(-40, 60)
+  end
+end
+
+local function updateShake()
+  local sx, sy, sz = motion.acceleration()
+  if not sx then return end
+  if ax and math.abs(sx - ax) + math.abs(sy - ay) + math.abs(sz - az) > 1.4 and mood ~= "dizzy" then
+    feel("dizzy", 2.2)
+    wobble = 1
+    vx, vy = vx + math.random(-200, 200), vy + math.random(-200, 200)
+  end
+  ax, ay, az = sx, sy, sz
+end
+
+function update()
+  local now = system.millis()
+  local dt = math.max(0, math.min(0.05, (now - last) / 1000))
+  last = now
+  clock = clock + dt
+  if clock > 1000 then clock = 0 end
+
+  updateShake()
+  updateCrumb(dt)
+  updateBody(dt)
+  updateMood(dt)
+
+  for i = #bits, 1, -1 do
+    local b = bits[i]
+    b.x, b.y, b.life = b.x + b.vx * dt, b.y + b.vy * dt, b.life - dt
+    if b.life <= 0 then table.remove(bits, i) end
+  end
+  for i = #ripples, 1, -1 do
+    ripples[i].age = ripples[i].age + dt
+    if ripples[i].age > 0.6 then table.remove(ripples, i) end
+  end
+end
+
+-- ---------- Drawing ----------
+
+local function drawHeart(hx, hy, s, color)
+  ui.circle(hx - 2.6 * s, hy, 3 * s, color)
+  ui.circle(hx + 2.6 * s, hy, 3 * s, color)
+  ui.stroke(hx - 4.6 * s, hy + 1.5 * s, hx, hy + 6.5 * s, 3 * s, color)
+  ui.stroke(hx + 4.6 * s, hy + 1.5 * s, hx, hy + 6.5 * s, 3 * s, color)
+end
+
+-- The body: a middle and a ring of beads whose distance wobbles and stretches as it moves,
+-- which together make a soft, jelly outline.
+local function drawBody(R, color)
+  local speed = math.sqrt(vx * vx + vy * vy)
+  local stretch = math.min(0.3, speed / 900)
+  local along = math.atan(vy, vx)
+  local breathe = mood == "asleep" and 0.04 * math.sin(clock * 1.6) or 0.015 * math.sin(clock * 3)
+  local bead = R * 0.36
+  ui.circle(x + 4, y + R * 0.9, R * 0.75, ui.mix(ui.BLACK, color, 0.12))  -- a shadow
+  for i = 0, 17 do
+    local a = i / 18 * 2 * math.pi
+    local r = R * (1 + breathe + wobble * 0.1 * math.sin(3 * a + clock * 14) + stretch * math.cos(2 * (a - along)))
+    ui.circle(x + (r - bead) * math.cos(a), y + (r - bead) * math.sin(a), bead, color)
+  end
+  ui.circle(x, y, R * 0.8, color)
+  ui.circle(x - R * 0.38, y - R * 0.42, R * 0.16, ui.mix(color, ui.WHITE, 0.45))  -- shine
+end
+
+local function drawFace(R)
+  local ex, ey, er = R * 0.33, y - R * 0.12, math.max(3, R * 0.17)
+  local dx, dy = lookX - x, lookY - ey
+  local d = math.max(1, math.sqrt(dx * dx + dy * dy))
+  local px, py = dx / d * er * 0.45, dy / d * er * 0.45
+  local closed = blinking > 0 or mood == "asleep"
+  local w = math.max(1.5, R * 0.05)
+
+  for side = -1, 1, 2 do
+    local cx = x + side * ex
+    if mood == "giggle" then        -- ^ ^
+      ui.stroke(cx - er, ey + er * 0.3, cx, ey - er * 0.5, w, INK)
+      ui.stroke(cx, ey - er * 0.5, cx + er, ey + er * 0.3, w, INK)
+    elseif closed then
+      ui.stroke(cx - er, ey, cx + er, ey, w, INK)
+    elseif mood == "dizzy" then     -- the pupils go round and round
+      ui.circle(cx, ey, er, ui.WHITE)
+      local a = clock * 10 * side
+      ui.circle(cx + math.cos(a) * er * 0.45, ey + math.sin(a) * er * 0.45, er * 0.5, INK)
+    else
+      local open = mood == "sleepy" and 0.55 or 1
+      local big = mood == "surprised" and 1.25 or 1
+      ui.circle(cx, ey, er * big, ui.WHITE)
+      ui.circle(cx + px, ey + py * open, er * 0.55 * (mood == "surprised" and 0.7 or 1), INK)
+      ui.circle(cx + px - er * 0.2, ey + py - er * 0.25, er * 0.18, ui.WHITE)
+      if open < 1 then  -- heavy lids
+        ui.rect(cx - er - 1, ey - er - 1, er * 2 + 2, er * 0.9, bodyColor)
+      end
+    end
+  end
+
+  if mood == "giggle" or mood == "hungry" then
+    for side = -1, 1, 2 do ui.circle(x + side * R * 0.55, y + R * 0.12, R * 0.12, ui.mix(BLUSH, ui.WHITE, 0.2)) end
+  end
+
+  local my = y + R * 0.22
+  if mood == "surprised" or mood == "hungry" then
+    ui.circle(x, my + 2, math.max(2.5, R * (mood == "hungry" and 0.1 + 0.03 * math.sin(clock * 12) or 0.12)), INK)
+  elseif mood == "dizzy" then
+    ui.stroke(x - R * 0.15, my, x + R * 0.15, my + 2, w, INK)
+  elseif mood ~= "asleep" then
+    ui.arc(x, my - R * 0.06, R * (mood == "giggle" and 0.24 or 0.18), w, 100, 260, INK)
+  end
+end
+
+local function drawCrumb()
+  local s = 1 + 0.15 * math.sin(clock * 6)
+  ui.circle(crumb.x, crumb.y, 9 * s, ui.mix(ui.BLACK, CRUMB, 0.25))
+  ui.circle(crumb.x, crumb.y, 5.5, CRUMB)
+  ui.circle(crumb.x - 1.5, crumb.y - 1.5, 1.8, ui.mix(CRUMB, ui.WHITE, 0.6))
 end
 
 function draw()
-  ui.circle(120, 125, saved.size, ui.rgb(saved.color[1], saved.color[2], saved.color[3]))
+  local color = ui.rgb(saved.color[1], saved.color[2], saved.color[3])
+  bodyColor = color
+  ui.rect(0, 0, 240, 240, ui.BLACK)
+  for _, r in ipairs(ripples) do
+    local p = r.age / 0.6
+    ui.ring(r.x, r.y, 6 + 28 * p, 2, ui.mix(color, ui.BLACK, p))
+  end
+  if crumb then drawCrumb() end
+  local R = size()
+  drawBody(R, color)
+  drawFace(R)
+  for _, b in ipairs(bits) do
+    local fade = b.life / b.all
+    if b.kind == "heart" then
+      drawHeart(b.x, b.y, 0.8 + 0.4 * (1 - fade), ui.mix(ui.BLACK, HEART, fade))
+    elseif b.kind == "spark" then
+      ui.circle(b.x, b.y, 2.5 * fade + 1, ui.mix(ui.BLACK, CRUMB, fade))
+    else
+      ui.write(b.x, b.y, "z", fade > 0.5 and 2 or 1, ui.mix(ui.BLACK, ui.GREY, fade))
+    end
+  end
+end
+
+-- ---------- The phone ----------
+
+local WORDS = {
+  happy = "Happy", giggle = "Giggling", surprised = "Surprised", sleepy = "Sleepy",
+  asleep = "Asleep", dizzy = "Dizzy", hungry = "Hungry",
+}
+
+-- From page.html. Whatever is returned goes back to the page.
+function message(name, value)
+  if name == "size" and type(value) == "number" then
+    saved.size = math.max(15, math.min(70, value))
+    wobble = 1
+  elseif name == "color" and type(value) == "table" then
+    saved.color = value
+    wobble = 1
+  elseif name == "feed" then
+    if not crumb then feed() end
+  elseif name == "wake" then
+    feel("surprised", 0.8)
+  elseif name == "reset" then
+    taps = 0
+  end
+  return { size = saved.size, taps = taps, snacks = saved.snacks, mood = WORDS[mood] or "Happy" }
 end
