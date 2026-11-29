@@ -7,6 +7,9 @@
   .colors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 }
   .colors button { min-height: 56px; border-radius: 50%; aspect-ratio: 1; border: 3px solid transparent }
   .colors button[aria-pressed=true] { border-color: #fff }
+  .scenes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 12px 0 }
+  .scenes button { min-height: 56px; font-size: 13px; padding: 0; border: 3px solid transparent; color: #fff; text-shadow: 0 1px 2px #000 }
+  .scenes button[aria-pressed=true] { border-color: #fff }
   #reset { margin-top: 12px; background: #000; color: #b4b4b4; border: 1px solid #6a6a6a }
 </style>
 <h2>Dot</h2>
@@ -18,6 +21,7 @@
 </div>
 <label class="box"><span>Size</span><output id="shown">40</output><input id="size" type="range" min="15" max="70" value="40"></label>
 <div class="colors"></div>
+<div class="scenes"></div>
 <button id="reset">Reset taps</button>
 <script>
   var $ = function (id) { return document.getElementById(id) }, size = $('size'), held = 0;
@@ -33,7 +37,19 @@
     $('counts').textContent = state.taps + (state.taps === 1 ? ' tap, ' : ' taps, ') +
       state.snacks + (state.snacks === 1 ? ' snack' : ' snacks');
     if (Date.now() - held > 1500) { size.value = state.size; paint(); }
+    document.querySelectorAll('.scenes button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.scene === state.scene); });
   }
+  var SCENES = { Black: '#000', Night: 'linear-gradient(#06081a, #181c42)', Sky: 'linear-gradient(#5096e6, #60ac5c)',
+                 Ocean: 'linear-gradient(#18648c, #c4b078)', Sunset: 'linear-gradient(#3c286e, #ffaa64)' };
+  Object.keys(SCENES).forEach(function (name) {
+    var button = document.createElement('button');
+    button.textContent = name;
+    button.dataset.scene = name;
+    button.style.background = SCENES[name];
+    if (name === 'Black') button.style.borderColor = '#6a6a6a';
+    button.onclick = function () { hub.send('scene', name).then(show, function () {}); };
+    document.querySelector('.scenes').appendChild(button);
+  });
   size.oninput = function () { held = Date.now(); paint(); hub.set('size', Number(size.value)).catch(function () {}); };
   $('feed').onclick = function () { hub.send('feed').then(show, function () {}); };
   $('wake').onclick = function () { hub.send('wake').then(show, function () {}); };

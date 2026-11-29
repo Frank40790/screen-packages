@@ -7,8 +7,10 @@
 --   Leave it        it gets sleepy, and falls asleep: tap to wake it
 --   Shake           it gets dizzy
 --   Hold elsewhere  the menu, at the bottom: tap Colour for the next colour, Size for the next
---                   size, or Feed to drop in a snack for it to chase. It closes by itself.
--- The phone page can do the same: colour, size and feeding.
+--                   size, Scene for the next background, or Feed to drop in a snack for it to
+--                   chase. It closes by itself.
+--                   Scene changes what is behind it: black, night, sky, ocean or sunset.
+-- The phone page can do the same: colour, size, scene and feeding.
 
 saved.size = math.max(15, math.min(70, saved.size or 40))  -- what is in saved is kept for next time
 saved.color = saved.color or { 127, 163, 91 }
@@ -20,6 +22,84 @@ local INK = ui.rgb(24, 26, 30)
 local BLUSH = ui.rgb(255, 130, 150)
 local HEART = ui.rgb(255, 90, 120)
 local CRUMB = ui.rgb(240, 190, 90)
+
+-- ---------- Scenes: what is behind it ----------
+-- Each has a base colour, which things fade into, and bands of sky from top to bottom: 40 of
+-- them, 6 pixels each, so the steps between them are too small to see.
+local BANDS = 40
+
+local function bands(top, bottom, count)
+  local list = {}
+  for i = 1, count do
+    local k = (i - 1) / (count - 1)
+    list[i] = ui.rgb(top[1] + (bottom[1] - top[1]) * k, top[2] + (bottom[2] - top[2]) * k, top[3] + (bottom[3] - top[3]) * k)
+  end
+  return list
+end
+
+local SCENES = {
+  Black = { base = ui.BLACK, accent = ui.DIM },
+  Night = { base = ui.rgb(14, 16, 40), bands = bands({ 6, 8, 26 }, { 24, 28, 66 }, BANDS), accent = ui.rgb(250, 240, 190) },
+  Sky = { base = ui.rgb(150, 200, 245), bands = bands({ 80, 150, 230 }, { 190, 225, 255 }, BANDS), accent = ui.WHITE,
+    hill = ui.rgb(96, 172, 92), farHill = ui.rgb(130, 196, 120) },
+  Ocean = { base = ui.rgb(14, 60, 100), bands = bands({ 24, 100, 150 }, { 6, 28, 58 }, BANDS), accent = ui.rgb(150, 220, 255),
+    sand = ui.rgb(196, 176, 120) },
+  Sunset = { base = ui.rgb(180, 90, 90), bands = bands({ 60, 40, 110 }, { 255, 170, 100 }, BANDS), accent = ui.rgb(255, 214, 140),
+    hill = ui.rgb(44, 30, 62) },
+}
+local SCENE_NAMES = { "Black", "Night", "Sky", "Ocean", "Sunset" }
+if not SCENES[saved.scene] then saved.scene = "Black" end
+
+local stars = {}
+for i = 1, 22 do stars[i] = { math.random(20, 220), math.random(30, 190), math.random() * 6 } end
+local bubbles = {}
+for i = 1, 8 do bubbles[i] = { math.random(30, 210), math.random() * 260, 2 + math.random() * 4, math.random() * 6 } end
+local clouds = { { 0, 58, 1 }, { 150, 92, 0.7 } }
+local MOON_CUT = ui.rgb(14, 16, 40)
+
+local function drawCloud(cx, cy, k, color)
+  ui.circle(cx, cy, 14 * k, color)
+  ui.circle(cx + 16 * k, cy + 3 * k, 11 * k, color)
+  ui.circle(cx - 16 * k, cy + 4 * k, 10 * k, color)
+  ui.rect(cx - 16 * k, cy + 4 * k, 32 * k, 10 * k, color)
+end
+
+local function drawScene(t)
+  local scene = SCENES[saved.scene]
+  if scene.bands then
+    local h = 240 / #scene.bands
+    for i, c in ipairs(scene.bands) do ui.rect(0, (i - 1) * h, 240, h, c) end
+  else
+    ui.rect(0, 0, 240, 240, scene.base)
+  end
+  if saved.scene == "Night" then
+    for _, st in ipairs(stars) do
+      local twinkle = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 2 + st[3]))
+      ui.circle(st[1], st[2], 1.2, ui.mix(scene.base, ui.WHITE, twinkle))
+    end
+    ui.circle(176, 60, 13, scene.accent)          -- a crescent moon
+    ui.circle(182, 55, 11, MOON_CUT)
+  elseif saved.scene == "Sky" then
+    for _, c in ipairs(clouds) do
+      local cx = (c[1] + t * 7 * c[3]) % 300 - 30
+      drawCloud(cx, c[2], c[3], scene.accent)
+    end
+    ui.circle(60, 330, 150, scene.farHill)
+    ui.circle(170, 350, 160, scene.hill)
+  elseif saved.scene == "Ocean" then
+    for _, b in ipairs(bubbles) do
+      local by = 230 - (b[2] + t * 18) % 260
+      local bx = b[1] + 5 * math.sin(t * 1.5 + b[4])
+      ui.ring(bx, by, b[3], 1.2, scene.accent)
+    end
+    ui.circle(120, 350, 140, scene.sand)
+  elseif saved.scene == "Sunset" then
+    ui.circle(120, 196, 40, ui.mix(scene.accent, scene.base, 0.4))  -- the sun, and its glow
+    ui.circle(120, 196, 30, scene.accent)
+    ui.circle(120, 360, 165, scene.hill)
+  end
+  return scene.base
+end
 
 local x, y, vx, vy = HOME_X, HOME_Y, 0, 0
 local wobble = 0        -- how much it jiggles, 0 to 1
@@ -37,6 +117,7 @@ local bits = {}         -- hearts, sparkles and z's, floating away
 local ripples = {}
 local ax, ay, az
 local bodyColor = ui.WHITE  -- for the eyelids
+local BG = ui.BLACK         -- the scene's base colour this frame, which things fade into
 
 local function feel(name, seconds)
   mood, moodFor = name, seconds or 0
@@ -76,7 +157,7 @@ for i, c in ipairs(PALETTE) do
 end
 local COLOR_NAMES = { "GREEN", "WHITE", "CORAL", "BLUE", "GOLD", "VIOLET", "PINK", "TEAL" }
 local SIZE_NAMES = { [25] = "SMALL", [40] = "MEDIUM", [55] = "LARGE", [70] = "HUGE" }
-local BUTTONS = { { x = 68 }, { x = 120 }, { x = 172 } }
+local BUTTONS = { { x = 54 }, { x = 98 }, { x = 142 }, { x = 186 } }  -- colour, size, scene, feed
 local BUTTON_Y = 186
 local MENU_TIME = 6        -- seconds it stays open after the last use
 local menuFor = 0          -- seconds left open
@@ -113,6 +194,17 @@ local function nextSize()
   feel("surprised", 0.6)
 end
 
+local function nextScene()
+  for i, name in ipairs(SCENE_NAMES) do
+    if name == saved.scene then
+      saved.scene = SCENE_NAMES[i % #SCENE_NAMES + 1]
+      break
+    end
+  end
+  caption, captionFor = string.upper(saved.scene), 1.2
+  feel("surprised", 0.6)
+end
+
 local function openMenu()
   menuFor, hintFor = MENU_TIME, 0
 end
@@ -127,6 +219,8 @@ local function pressMenu(tx, ty)
         nextColor()
       elseif i == 2 then
         nextSize()
+      elseif i == 3 then
+        nextScene()
       else
         if not crumb then feed() end
         menuFor = 0.3   -- out of the way, so it can chase the snack
@@ -352,7 +446,8 @@ local function drawBody(R, color)
   local along = math.atan(vy, vx)
   local breathe = mood == "asleep" and 0.04 * math.sin(clock * 1.6) or 0.015 * math.sin(clock * 3)
   local bead = R * 0.36
-  ui.circle(x + 4, y + R * 0.9, R * 0.75, ui.mix(ui.BLACK, color, 0.12))  -- a shadow
+  local shadow = BG == ui.BLACK and ui.mix(ui.BLACK, color, 0.12) or ui.mix(BG, ui.BLACK, 0.3)
+  ui.circle(x + 4, y + R * 0.9, R * 0.75, shadow)  -- a shadow
   for i = 0, 17 do
     local a = i / 18 * 2 * math.pi
     local r = R * (1 + breathe + wobble * 0.1 * math.sin(3 * a + clock * 14) + stretch * math.cos(2 * (a - along)))
@@ -410,7 +505,7 @@ end
 
 local function drawCrumb()
   local s = 1 + 0.15 * math.sin(clock * 6)
-  ui.circle(crumb.x, crumb.y, 9 * s, ui.mix(ui.BLACK, CRUMB, 0.25))
+  ui.circle(crumb.x, crumb.y, 9 * s, ui.mix(BG, CRUMB, 0.25))
   ui.circle(crumb.x, crumb.y, 5.5, CRUMB)
   ui.circle(crumb.x - 1.5, crumb.y - 1.5, 1.8, ui.mix(CRUMB, ui.WHITE, 0.6))
 end
@@ -427,6 +522,11 @@ local function drawMenu(color)
       ui.circle(b.x, BUTTON_Y, 5, color)
     elseif i == 2 then   -- a dot as big as it is now
       ui.circle(b.x, BUTTON_Y, 4 + 9 * (saved.size - 15) / 55, color)
+    elseif i == 3 then   -- the scene now, in a little window
+      local scene = SCENES[saved.scene]
+      ui.circle(b.x, BUTTON_Y, 12, scene.bands and scene.bands[BANDS // 2] or scene.base)
+      ui.ring(b.x, BUTTON_Y, 12, 1.5, ui.GREY)
+      ui.circle(b.x + 4, BUTTON_Y - 4, 3, scene.accent)
     else                 -- a snack
       ui.circle(b.x, BUTTON_Y, 7, CRUMB)
       ui.circle(b.x - 2, BUTTON_Y - 2, 2.2, ui.mix(CRUMB, ui.WHITE, 0.6))
@@ -434,17 +534,17 @@ local function drawMenu(color)
   end
   -- no word under each button, as they do not fit side by side: just what changed, in the middle
   if captionFor > 0 and caption then
-    ui.label(BUTTON_Y + 30, caption, ui.mix(ui.BLACK, ui.WHITE, math.min(1, captionFor * 2)))
+    ui.label(BUTTON_Y + 30, caption, ui.mix(BG, ui.WHITE, math.min(1, captionFor * 2)))
   end
 end
 
 function draw()
   local color = ui.rgb(saved.color[1], saved.color[2], saved.color[3])
   bodyColor = color
-  ui.rect(0, 0, 240, 240, ui.BLACK)
+  BG = drawScene(clock)
   for _, r in ipairs(ripples) do
     local p = r.age / 0.6
-    ui.ring(r.x, r.y, 6 + 28 * p, 2, ui.mix(color, ui.BLACK, p))
+    ui.ring(r.x, r.y, 6 + 28 * p, 2, ui.mix(color, BG, p))
   end
   if crumb then drawCrumb() end
   local R = size()
@@ -453,17 +553,17 @@ function draw()
   for _, b in ipairs(bits) do
     local fade = b.life / b.all
     if b.kind == "heart" then
-      drawHeart(b.x, b.y, 0.8 + 0.4 * (1 - fade), ui.mix(ui.BLACK, HEART, fade))
+      drawHeart(b.x, b.y, 0.8 + 0.4 * (1 - fade), ui.mix(BG, HEART, fade))
     elseif b.kind == "spark" then
-      ui.circle(b.x, b.y, 2.5 * fade + 1, ui.mix(ui.BLACK, CRUMB, fade))
+      ui.circle(b.x, b.y, 2.5 * fade + 1, ui.mix(BG, CRUMB, fade))
     else
-      ui.write(b.x, b.y, "z", fade > 0.5 and 2 or 1, ui.mix(ui.BLACK, ui.GREY, fade))
+      ui.write(b.x, b.y, "z", fade > 0.5 and 2 or 1, ui.mix(BG, saved.scene == "Black" and ui.GREY or ui.WHITE, fade))
     end
   end
   if menuFor > 0 then
     drawMenu(color)
   elseif hintFor > 0 then
-    ui.label(212, "HOLD FOR MENU", ui.mix(ui.BLACK, ui.GREY, math.min(1, hintFor)))
+    ui.label(212, "HOLD FOR MENU", ui.mix(BG, saved.scene == "Black" and ui.GREY or ui.WHITE, math.min(1, hintFor)))
   end
 end
 
@@ -482,6 +582,8 @@ function message(name, value)
   elseif name == "color" and type(value) == "table" then
     saved.color = value
     wobble = 1
+  elseif name == "scene" and SCENES[value] then
+    saved.scene = value
   elseif name == "feed" then
     if not crumb then feed() end
   elseif name == "wake" then
@@ -489,5 +591,5 @@ function message(name, value)
   elseif name == "reset" then
     taps = 0
   end
-  return { size = saved.size, taps = taps, snacks = saved.snacks, mood = WORDS[mood] or "Happy" }
+  return { size = saved.size, taps = taps, snacks = saved.snacks, mood = WORDS[mood] or "Happy", scene = saved.scene }
 end

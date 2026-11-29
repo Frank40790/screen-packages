@@ -1,7 +1,7 @@
 {
   "id": "dot",
   "name": "Dot",
-  "version": "1.5",
+  "version": "1.6",
   "api": 1,
   "kind": "function",
   "uses": ["motion", "system"]
