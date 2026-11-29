@@ -1,6 +1,8 @@
 -- LED Lab: play with the indicator light. Choose a mode, colours, brightness and speed on the
 -- phone, or on the screen:
 --   Tap the outer ring      choose that colour, from the wheel round the edge
+--   Drag round the ring     slide through the colours
+--   Drag up or down inside  slide the setting named at the top, all the way in one go
 --   Tap the light           on or off
 --   Tap  -  or  +           less or more of the setting named at the top
 --   Swipe up or down        the same: more or less of that setting
@@ -291,7 +293,49 @@ function tap(x, y)
   end
 end
 
+-- Dragging: round the ring for the colour, or up and down inside it for the setting.
+local dragging            -- "hue", "value", or "none" for a sideways drag, left to swipe()
+local dragFrom            -- the setting's value when the drag began
+local ignoreSwipe = 0     -- a drag that did something is not a swipe as well
+
+function drag(x, y, startX, startY)
+  if not dragging then
+    local sx, sy = startX - 120, startY - 120
+    if sx * sx + sy * sy > 84 * 84 then
+      dragging = "hue"
+    elseif math.abs(y - startY) > math.abs(x - startX) then
+      dragging, dragFrom = "value", saved[adjusting().id]
+    else
+      dragging = "none"
+    end
+  end
+  if dragging == "hue" then
+    local dx, dy = x - 120, y - 120
+    saved.hue = math.floor((math.deg(math.atan(dx, -dy)) + 360) % 360)
+    saved.on = true
+    picked = 1
+  elseif dragging == "value" then
+    local a = adjusting()
+    local v = dragFrom + (startY - y) / 120 * (a.high - a.low)  -- 120 pixels up is the whole way
+    if a.wrap then
+      v = math.floor(v) % 360
+    else
+      v = math.floor(math.max(a.low, math.min(a.high, v)) + 0.5)
+    end
+    saved[a.id] = v
+    if a.id == "brightness" and v > 0 then saved.on = true end
+    pressed.top = 0.25
+    say(a.words .. "  " .. valueText(a))
+  end
+end
+
+function drop(x, y)
+  if dragging and dragging ~= "none" then ignoreSwipe = system.millis() + 300 end
+  dragging = nil
+end
+
 function swipe(direction)
+  if (dragging and dragging ~= "none") or system.millis() < ignoreSwipe then return end
   if direction == "left" then
     pressed.mode = 0.25
     stepMode(1)

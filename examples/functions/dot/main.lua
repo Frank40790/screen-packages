@@ -2,7 +2,8 @@
 --   Tap near it     it hops over to have a look
 --   Tap on it       it giggles
 --   Hold on it      a pet: it loves that, and hearts float up
---   Swipe           fling it across the screen, wheee
+--   Drag it         pick it up and carry it about; let go while moving to throw it
+--   Swipe elsewhere fling it across the screen, wheee
 --   Leave it        it gets sleepy, and falls asleep: tap to wake it
 --   Shake           it gets dizzy
 --   Feed (phone)    a snack drops in, and it chases it
@@ -89,7 +90,45 @@ end
 -- A swipe flings it that way, and it bounces off the edge.
 local FLING = { left = { -1, 0 }, right = { 1, 0 }, up = { 0, -1 }, down = { 0, 1 } }
 
+-- Picked up: where on it the finger is, and the finger's last place and time, for a throw.
+local grab
+local ignoreSwipe = 0
+
+function drag(fx, fy, startX, startY)
+  local now = system.millis()
+  if not grab then
+    if (startX - x) ^ 2 + (startY - y) ^ 2 > (size() * 1.1) ^ 2 then return end  -- not on it
+    grab = { x - startX, y - startY, fx, fy, now }
+    feel("surprised", 0.6)
+  end
+  local nx, ny = fx + grab[1], fy + grab[2]
+  local ox, oy = nx - 120, ny - 120             -- kept on the round screen
+  local room, d = 112 - size(), math.sqrt(ox * ox + oy * oy)
+  if d > room then nx, ny = 120 + ox / d * room, 120 + oy / d * room end
+  local seconds = math.max(0.01, (now - grab[5]) / 1000)
+  -- how fast it is being moved, smoothed, so letting go throws it
+  vx = vx * 0.5 + (fx - grab[3]) / seconds * 0.5
+  vy = vy * 0.5 + (fy - grab[4]) / seconds * 0.5
+  grab[3], grab[4], grab[5] = fx, fy, now
+  x, y = nx, ny
+  lookX, lookY = x + vx * 0.2, y + vy * 0.2
+  wobble = math.max(wobble, 0.5)
+  idle = 0
+  if mood ~= "surprised" then feel("surprised", 0.3) end  -- wide eyes, all the way
+end
+
+function drop(fx, fy)
+  if not grab then return end
+  grab = nil
+  ignoreSwipe = system.millis() + 300
+  local speed = math.sqrt(vx * vx + vy * vy)
+  if speed > 900 then vx, vy = vx / speed * 900, vy / speed * 900 end
+  wobble = 1
+  feel(speed > 250 and "surprised" or "happy", speed > 250 and 0.8 or 0)
+end
+
 function swipe(direction)
+  if grab or system.millis() < ignoreSwipe then return end  -- it was carried, not flung
   local way = FLING[direction]
   if not way then return end
   vx, vy = vx + way[1] * 650, vy + way[2] * 650
@@ -126,12 +165,16 @@ local function updateCrumb(dt)
 end
 
 local function updateBody(dt)
+  if grab then  -- carried: it goes where the finger takes it
+    wobble = math.max(0, wobble - dt * 0.9)
+    return
+  end
   if not crumb then  -- a soft spring home
     vx = vx + (HOME_X - x) * 7 * dt
     vy = vy + (HOME_Y - y) * 7 * dt
   end
-  local drag = math.max(0, 1 - 3.2 * dt)
-  vx, vy = vx * drag, vy * drag
+  local friction = math.max(0, 1 - 3.2 * dt)
+  vx, vy = vx * friction, vy * friction
   x, y = x + vx * dt, y + vy * dt
   -- stay on the round screen
   local dx, dy = x - 120, y - 120
