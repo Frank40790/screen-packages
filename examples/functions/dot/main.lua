@@ -6,7 +6,9 @@
 --   Swipe elsewhere fling it across the screen, wheee
 --   Leave it        it gets sleepy, and falls asleep: tap to wake it
 --   Shake           it gets dizzy
---   Feed (phone)    a snack drops in, and it chases it
+--   Hold elsewhere  the menu, at the bottom: tap Colour for the next colour, Size for the next
+--                   size, or Feed to drop in a snack for it to chase. It closes by itself.
+-- The phone page can do the same: colour, size and feeding.
 
 saved.size = math.max(15, math.min(70, saved.size or 40))  -- what is in saved is kept for next time
 saved.color = saved.color or { 127, 163, 91 }
@@ -57,7 +59,89 @@ local function hop(tx, ty)
   wobble = 1
 end
 
+local function feed()
+  crumb = { x = math.random(50, 190), y = 20, vy = 0, sway = math.random() * 6 }
+  feel("hungry")
+end
+
+-- ---------- The menu on the screen ----------
+
+local PALETTE = { { 127, 163, 91 }, { 230, 230, 230 }, { 255, 120, 90 }, { 90, 150, 255 },
+                  { 255, 196, 70 }, { 190, 120, 255 }, { 255, 130, 190 }, { 80, 220, 200 } }  -- as on page.html
+local SIZES = { 25, 40, 55, 70 }
+local SWATCHES = {}  -- the palette as colours to draw, and where each sits on the button
+for i, c in ipairs(PALETTE) do
+  local a = math.rad((i - 1) * 45)
+  SWATCHES[i] = { color = ui.rgb(c[1], c[2], c[3]), dx = 11 * math.sin(a), dy = -11 * math.cos(a) }
+end
+local COLOR_NAMES = { "GREEN", "WHITE", "CORAL", "BLUE", "GOLD", "VIOLET", "PINK", "TEAL" }
+local SIZE_NAMES = { [25] = "SMALL", [40] = "MEDIUM", [55] = "LARGE", [70] = "HUGE" }
+local BUTTONS = { { x = 68 }, { x = 120 }, { x = 172 } }
+local BUTTON_Y = 186
+local MENU_TIME = 6        -- seconds it stays open after the last use
+local menuFor = 0          -- seconds left open
+local hintFor = 4          -- the hint that says how to open it, when the function opens
+local lit, litFor = 0, 0   -- the button just tapped
+local caption, captionFor = nil, 0  -- one word under the buttons for what just changed
+
+local function colorIndex()
+  for i, c in ipairs(PALETTE) do
+    if c[1] == saved.color[1] and c[2] == saved.color[2] and c[3] == saved.color[3] then return i end
+  end
+  return 0
+end
+
+local function nextColor()
+  local c = PALETTE[colorIndex() % #PALETTE + 1]
+  saved.color = { c[1], c[2], c[3] }
+  caption, captionFor = COLOR_NAMES[colorIndex()], 1.2
+  wobble = 1
+  feel("giggle", 0.8)
+end
+
+local function nextSize()
+  local pick = SIZES[1]
+  for _, option in ipairs(SIZES) do
+    if option > saved.size + 1 then
+      pick = option
+      break
+    end
+  end
+  saved.size = pick
+  caption, captionFor = SIZE_NAMES[pick], 1.2
+  wobble = 1
+  feel("surprised", 0.6)
+end
+
+local function openMenu()
+  menuFor, hintFor = MENU_TIME, 0
+end
+
+-- A tap while the menu is open: a button, or anywhere else to close it. True if it was used.
+local function pressMenu(tx, ty)
+  if menuFor <= 0 then return false end
+  for i, b in ipairs(BUTTONS) do
+    if (tx - b.x) ^ 2 + (ty - BUTTON_Y) ^ 2 < 24 ^ 2 then
+      lit, litFor, menuFor = i, 0.25, MENU_TIME
+      if i == 1 then
+        nextColor()
+      elseif i == 2 then
+        nextSize()
+      else
+        if not crumb then feed() end
+        menuFor = 0.3   -- out of the way, so it can chase the snack
+      end
+      return true
+    end
+  end
+  menuFor = 0
+  return true
+end
+
+-- ---------- Touch ----------
+
 function tap(tx, ty)
+  if pressMenu(tx, ty) then return end
   taps = taps + 1
   ripples[#ripples + 1] = { x = tx, y = ty, age = 0 }
   lookX, lookY = tx, ty
@@ -76,14 +160,14 @@ function tap(tx, ty)
   end
 end
 
--- A finger held still: on it, a pet; anywhere else, it comes over to see.
+-- A finger held still: on it, a pet; anywhere else, the menu.
 function hold(hx, hy)
   lookX, lookY = hx, hy
   if (hx - x) ^ 2 + (hy - y) ^ 2 < (size() * 1.2) ^ 2 then
     feel("loved", 2.5)
     wobble = 0.6
   else
-    tap(hx, hy)
+    openMenu()
   end
 end
 
@@ -137,11 +221,6 @@ function swipe(direction)
   feel("surprised", 0.7)
 end
 
-local function feed()
-  crumb = { x = math.random(50, 190), y = 20, vy = 0, sway = math.random() * 6 }
-  feel("hungry")
-end
-
 local function updateCrumb(dt)
   if not crumb then return end
   -- it floats down, swaying, and stops halfway if not caught
@@ -169,9 +248,10 @@ local function updateBody(dt)
     wobble = math.max(0, wobble - dt * 0.9)
     return
   end
-  if not crumb then  -- a soft spring home
+  if not crumb then  -- a soft spring home, a little higher while the menu is open
+    local homeY = menuFor > 0 and HOME_Y - 26 or HOME_Y
     vx = vx + (HOME_X - x) * 7 * dt
-    vy = vy + (HOME_Y - y) * 7 * dt
+    vy = vy + (homeY - y) * 7 * dt
   end
   local friction = math.max(0, 1 - 3.2 * dt)
   vx, vy = vx * friction, vy * friction
@@ -234,6 +314,10 @@ function update()
   last = now
   clock = clock + dt
   if clock > 1000 then clock = 0 end
+  menuFor = math.max(0, menuFor - dt)
+  hintFor = math.max(0, hintFor - dt)
+  litFor = math.max(0, litFor - dt)
+  captionFor = math.max(0, captionFor - dt)
 
   updateShake()
   updateCrumb(dt)
@@ -331,6 +415,29 @@ local function drawCrumb()
   ui.circle(crumb.x - 1.5, crumb.y - 1.5, 1.8, ui.mix(CRUMB, ui.WHITE, 0.6))
 end
 
+local function drawMenu(color)
+  for i, b in ipairs(BUTTONS) do
+    local on = litFor > 0 and lit == i
+    ui.circle(b.x, BUTTON_Y, on and 20 or 18, on and ui.DIM or ui.DARK)
+    if i == 1 then       -- a little palette: every colour round the edge, this one bigger and in the middle
+      local now = colorIndex()
+      for k, sw in ipairs(SWATCHES) do
+        ui.circle(b.x + sw.dx, BUTTON_Y + sw.dy, k == now and 3.5 or 2.2, sw.color)
+      end
+      ui.circle(b.x, BUTTON_Y, 5, color)
+    elseif i == 2 then   -- a dot as big as it is now
+      ui.circle(b.x, BUTTON_Y, 4 + 9 * (saved.size - 15) / 55, color)
+    else                 -- a snack
+      ui.circle(b.x, BUTTON_Y, 7, CRUMB)
+      ui.circle(b.x - 2, BUTTON_Y - 2, 2.2, ui.mix(CRUMB, ui.WHITE, 0.6))
+    end
+  end
+  -- no word under each button, as they do not fit side by side: just what changed, in the middle
+  if captionFor > 0 and caption then
+    ui.label(BUTTON_Y + 30, caption, ui.mix(ui.BLACK, ui.WHITE, math.min(1, captionFor * 2)))
+  end
+end
+
 function draw()
   local color = ui.rgb(saved.color[1], saved.color[2], saved.color[3])
   bodyColor = color
@@ -352,6 +459,11 @@ function draw()
     else
       ui.write(b.x, b.y, "z", fade > 0.5 and 2 or 1, ui.mix(ui.BLACK, ui.GREY, fade))
     end
+  end
+  if menuFor > 0 then
+    drawMenu(color)
+  elseif hintFor > 0 then
+    ui.label(212, "HOLD FOR MENU", ui.mix(ui.BLACK, ui.GREY, math.min(1, hintFor)))
   end
 end
 
