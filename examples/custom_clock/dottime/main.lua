@@ -3,7 +3,8 @@
 --   A bright crumb goes round as the seconds, and Dot's eyes follow it.
 --   Each new minute it gives a little hop, and on the hour it jumps for joy.
 --   At night it falls asleep, if that is chosen on the phone. Shake it and it gets dizzy.
--- A face is never tapped, so all it does is by itself or by a shake.
+--   Tap on it and it giggles. Tap anywhere else and it hops and looks there.
+--   Tap it while it sleeps and it wakes up, surprised, for a few seconds.
 
 local COLORS = {
   Green = { 127, 163, 91 }, White = { 230, 230, 230 }, Coral = { 255, 120, 90 }, Blue = { 90, 150, 255 },
@@ -59,6 +60,11 @@ local hopAt = -10       -- when the last hop began
 local hopBig = false    -- a big hop, on the hour
 local wobble = 0
 local dizzy = 0         -- seconds left
+local awake = 0         -- seconds left awake after a tap in the night
+local surprised = 0     -- seconds of wide eyes
+local giggle = 0        -- seconds of ^ ^
+local lookAt, lookFor = nil, 0  -- where a tap was, and how long to keep looking there
+local ripples = {}
 local blinkIn, blinking = 3, 0
 local bits = {}         -- hearts and z's floating away
 local ax, ay, az
@@ -68,7 +74,26 @@ local function add(kind, x, y, vx, vy, life)
 end
 
 local function asleep(h)
-  return saved.sleeps and dizzy <= 0 and (h >= 22 or h < 7)
+  return saved.sleeps and dizzy <= 0 and awake <= 0 and (h >= 22 or h < 7)
+end
+
+-- A tap: on it, a giggle; elsewhere, a hop and a look. In the night it wakes it up for a while.
+function tap(x, y)
+  local h = time.clock()
+  ripples[#ripples + 1] = { x = x, y = y, age = 0 }
+  if #ripples > 4 then table.remove(ripples, 1) end
+  if asleep(h) then
+    awake, surprised = 8, 0.9
+    wobble = 1
+    return
+  end
+  hopAt, hopBig, wobble = clock, false, 1
+  if (x - CX) ^ 2 + (y - CY) ^ 2 < (R * 1.3) ^ 2 then
+    giggle = 1.3
+    for _ = 1, 3 do add("heart", CX + math.random(-12, 12), CY - R * 0.6, math.random(-25, 25), -40 - math.random() * 30, 1.5) end
+  else
+    lookAt, lookFor = { x, y }, 1.6
+  end
 end
 
 function update()
@@ -99,6 +124,14 @@ function update()
     ax, ay, az = x, y, z
   end
   dizzy = math.max(0, dizzy - dt)
+  awake = math.max(0, awake - dt)
+  surprised = math.max(0, surprised - dt)
+  giggle = math.max(0, giggle - dt)
+  lookFor = math.max(0, lookFor - dt)
+  for i = #ripples, 1, -1 do
+    ripples[i].age = ripples[i].age + dt
+    if ripples[i].age > 0.6 then table.remove(ripples, i) end
+  end
   wobble = math.max(0, wobble - dt * 0.8)
 
   blinkIn = blinkIn - dt
@@ -198,8 +231,9 @@ local function drawDot(p, lookX, lookY, sleeping, joy)
     else
       local dx, dy = lookX - cx, lookY - ey
       local d = math.max(1, math.sqrt(dx * dx + dy * dy))
-      ui.circle(cx, ey, er, ui.WHITE)
-      ui.circle(cx + dx / d * er * 0.45, ey + dy / d * er * 0.45, er * 0.55, INK)
+      local wide = surprised > 0
+      ui.circle(cx, ey, er * (wide and 1.25 or 1), ui.WHITE)
+      ui.circle(cx + dx / d * er * 0.45, ey + dy / d * er * 0.45, er * (wide and 0.4 or 0.55), INK)
     end
   end
   if joy then
@@ -208,6 +242,8 @@ local function drawDot(p, lookX, lookY, sleeping, joy)
   local my = y + R * 0.22
   if dizzy > 0 then
     ui.stroke(x - R * 0.15, my, x + R * 0.15, my + 2, w, INK)
+  elseif surprised > 0 then
+    ui.circle(x, my + 2, R * 0.1, INK)   -- a little "o"
   elseif not sleeping then
     ui.arc(x, my - R * 0.06, R * (joy and 0.24 or 0.18), w, 100, 260, INK)
   end
@@ -218,10 +254,17 @@ function draw()
   local h, m, s, ms = time.clock()
   local sleeping = asleep(h)
   local sweep = s + (ms or 0) / 1000
-  local joy = not sleeping and dizzy <= 0 and (clock - hopAt) < (hopBig and 2 or 0.6)
+  local joy = not sleeping and dizzy <= 0 and surprised <= 0
+    and (giggle > 0 or (lookFor <= 0 and clock - hopAt < (hopBig and 2 or 0.6)))
 
   local sx, sy = drawDial(p, h, m, sweep, sleeping)
-  drawDot(p, sx or CX, sy or CY + 60, sleeping, joy)
+  for _, r in ipairs(ripples) do
+    local k = r.age / 0.6
+    ui.ring(r.x, r.y, 6 + 26 * k, 2, ui.mix(p.body, ui.BLACK, k))
+  end
+  local lx, ly = sx or CX, sy or CY + 60
+  if lookFor > 0 then lx, ly = lookAt[1], lookAt[2] end
+  drawDot(p, lx, ly, sleeping, joy)
 
   for _, b in ipairs(bits) do
     local fade = b.life / b.all
