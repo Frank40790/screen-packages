@@ -1,4 +1,8 @@
--- The weather now, for a city chosen on the phone. Tap for details, then the next days.
+-- The weather now, for a city chosen on the phone.
+--   Tap, or swipe left       the next page: now, details, the next days, and the sun
+--   Swipe right              the page before
+--   Swipe down               fetch the weather again now
+--   Hold                     Celsius or Fahrenheit
 -- Weather data by Open-Meteo.com.
 
 local REFRESH, RETRY = 15 * 60, 20   -- seconds
@@ -12,6 +16,8 @@ local ignore = false          -- the city changed while fetching
 local problem                 -- why there is no weather, or nil
 local nextAt = system.millis()
 local page = 1
+local PAGES = 4
+local note, noteFor = nil, 0   -- a word at the bottom for a moment
 local seconds, last = 0, system.millis()
 
 -- ---------- Fetching ----------
@@ -38,7 +44,8 @@ local function ask()
     asking = "weather"
     url = string.format("https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f", saved.place.lat, saved.place.lon)
       .. "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day"
-      .. "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto"
+      .. "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,uv_index_max"
+      .. "&forecast_days=4&timezone=auto"
   else
     asking = "place"
     local city = saved.city:gsub("[^%w]", function(c) return string.format("%%%02X", c:byte()) end)
@@ -73,12 +80,14 @@ local function gotWeather(data)
   end
   weather = { code = now.weather_code or 0, day = now.is_day == 1, temperature = now.temperature_2m or 0,
     feels = now.apparent_temperature or 0, humidity = now.relative_humidity_2m or 0, wind = now.wind_speed_10m or 0,
-    days = {} }
+    time = type(now.time) == "string" and now.time or nil, at = system.millis(), days = {} }
+  local function pick(list, i) return type(list) == "table" and list[i] or nil end
   for i = 1, 4 do
     local date = type(daily.time) == "table" and daily.time[i]
     if date then
-      weather.days[i] = { date = date, code = daily.weather_code[i] or 0, high = daily.temperature_2m_max[i] or 0,
-        low = daily.temperature_2m_min[i] or 0 }
+      weather.days[i] = { date = date, code = pick(daily.weather_code, i) or 0, high = pick(daily.temperature_2m_max, i) or 0,
+        low = pick(daily.temperature_2m_min, i) or 0, rise = pick(daily.sunrise, i), set = pick(daily.sunset, i),
+        rain = pick(daily.precipitation_probability_max, i), uv = pick(daily.uv_index_max, i) }
     end
   end
   after(REFRESH)
@@ -86,8 +95,10 @@ end
 
 function update()
   local now = system.millis()
-  seconds = (seconds + math.max(0, math.min(200, now - last)) / 1000) % 1000
+  local dt = math.max(0, math.min(200, now - last)) / 1000
+  seconds = (seconds + dt) % 1000
   last = now
+  noteFor = math.max(0, noteFor - dt)
 
   if asking then
     local status, data = internet.result()
@@ -165,8 +176,9 @@ local SKY = {
   snow = { ui.rgb(92, 112, 150), ui.rgb(36, 44, 70) },
   storm = { ui.rgb(52, 46, 78), ui.rgb(24, 20, 40) },
 }
-local BANDS = 30  -- thin enough that the steps are hard to see
+local BANDS = 60  -- 4 pixels each: the steps between them are too small to see
 local top, bottom = SKY.cloudy[2], ui.BLACK
+local band, bandKey = {}, nil  -- the colour of each band, worked out again only when the sky changes
 
 local function skyAt(y) return ui.mix(top, bottom, math.max(0, math.min(1, y / 240)) * 0.85) end
 
@@ -174,9 +186,13 @@ local function drawSky(what, day, flash)
   top = SKY[what][day and 1 or 2]
   if flash > 0 then top = ui.mix(top, ui.WHITE, flash) end
   bottom = ui.mix(top, ui.BLACK, 0.85)
-  for i = 0, BANDS - 1 do
-    ui.rect(0, i * 240 / BANDS, 240, 240 / BANDS + 1, skyAt((i + 0.5) * 240 / BANDS))
+  local key = what .. (day and "d" or "n") .. flash
+  if key ~= bandKey then
+    bandKey = key
+    for i = 0, BANDS - 1 do band[i] = skyAt((i + 0.5) * 240 / BANDS) end
   end
+  local h = 240 / BANDS
+  for i = 0, BANDS - 1 do ui.rect(0, i * h, 240, h, band[i]) end
 end
 
 -- ---------- Icons, drawn around x, y at scale s ----------
@@ -273,16 +289,45 @@ end
 
 local flash = 0
 
+local function say(text)
+  note, noteFor = text, 1.5
+end
+
 function tap(x, y)
-  if weather then page = page % 3 + 1 end
+  if weather then page = page % PAGES + 1 end
+end
+
+function swipe(direction)
+  if direction == "left" and weather then
+    page = page % PAGES + 1
+  elseif direction == "right" and weather then
+    page = (page - 2) % PAGES + 1
+  elseif direction == "down" then  -- pull down to fetch again
+    if not internet.connected() then
+      say("OFFLINE")
+    elseif not asking then
+      after(0)
+      say("UPDATING")
+    end
+  end
+end
+
+function hold(x, y)
+  saved.unit = saved.unit == "C" and "F" or "C"
+  say(saved.unit == "C" and "CELSIUS" or "FAHRENHEIT")
 end
 
 local function dots()
-  if not internet.connected() then
+  if noteFor > 0 then
+    ui.label(226, note, ui.WHITE)
+  elseif not internet.connected() then
     ui.label(226, "OFFLINE", ui.LIGHT)
-    return
+  elseif asking and weather then  -- fetching again: a small turning arc
+    local a = seconds * 360 % 360
+    ui.arc(120, 226, 7, 2, a, a + 250, ui.LIGHT)
+  else
+    for i = 1, PAGES do ui.circle(120 + (i - (PAGES + 1) / 2) * 12, 228, 2.5, i == page and ui.WHITE or ui.DIM) end
   end
-  for i = 1, 3 do ui.circle(108 + (i - 1) * 12, 228, 2, i == page and ui.WHITE or ui.DIM) end
 end
 
 local function drawMessage()
@@ -300,45 +345,162 @@ local function drawMessage()
   end
 end
 
+local WARM, COOL = ui.rgb(255, 170, 80), ui.rgb(120, 180, 255)
+local UV_LOW, UV_MID, UV_HIGH, UV_TOP = ui.rgb(110, 210, 110), ui.rgb(250, 210, 70), ui.rgb(255, 140, 50), ui.rgb(240, 70, 70)
+local RANGE = {}  -- the colours of today's range arc, cool to warm, made once
+for i = 0, 17 do RANGE[i] = ui.mix(COOL, WARM, i / 17) end
+
+-- A number with a small degree ring after it, for any text size: ui.measure says how wide it is.
+local function degreeText(x, y, value, size, color)
+  local text = tostring(value)
+  local w, h = ui.measure(text, size)
+  local ring = math.max(2, h // 7)
+  ui.write(x - ring - 1, y, text, size, color)
+  ui.ring(x - ring - 1 + w / 2 + ring + 2, y - h * 0.32, ring + 1, math.max(1, ring // 2), color)
+end
+
+-- Page 1. Round the edge, today's low to high, with a dot for now; in the middle, the weather.
 local function drawNow(what)
-  icon(what, weather.day, 120, 64, 1)
-  temperature(120, 138, degrees(weather.temperature), 5, ui.WHITE)
-  ui.write(120, 180, words(weather.code), 2, ui.WHITE)
   local today = weather.days[1]
   if today then
-    ui.write(120, 200, "High " .. degrees(today.high) .. "   Low " .. degrees(today.low), 1, ui.LIGHT)
+    local span = math.max(1, today.high - today.low)
+    for i = 0, 17 do  -- from 225 round the top to 135: open at the bottom
+      ui.arc(120, 120, 116, 5, 225 + i * 15, 225 + (i + 1) * 15 + 0.5, RANGE[i])
+    end
+    local p = math.max(0, math.min(1, (weather.temperature - today.low) / span))
+    local mx, my = ui.at(225 + 270 * p, 113.5)
+    ui.circle(mx, my, 7, ui.WHITE)
+    ui.circle(mx, my, 4, ui.mix(COOL, WARM, p))
+    local lx, ly = ui.at(225, 98)
+    local hx, hy = ui.at(135, 98)
+    degreeText(lx + 4, ly, degrees(today.low), 2, COOL)
+    degreeText(hx - 4, hy, degrees(today.high), 2, WARM)
   end
-  ui.label(216, string.upper(saved.place and saved.place.name or ""), ui.GREY)
+  icon(what, weather.day, 120, 76, 0.95)
+  temperature(120, 138, degrees(weather.temperature), 5, ui.WHITE)
+  ui.write(120, 178, words(weather.code), 2, ui.WHITE)
+  ui.label(198, string.upper(saved.place and saved.place.name or ""), ui.LIGHT)
 end
 
-local function gauge(x, y, part, value, name, color)
-  ui.ring(x, y, 30, 5, ui.mix(skyAt(y), ui.WHITE, 0.15))
-  ui.arc(x, y, 30, 5, -135, -135 + 270 * math.max(0, math.min(1, part)), color)
-  ui.write(x, y - 2, value, 2, ui.WHITE)
-  ui.write(x, y + 44, name, 1, ui.LIGHT)
+-- A dial: a track, filled as far as part (0 to 1), with the value and its name inside.
+local function dial(x, y, part, name, color)
+  ui.arc(x, y, 31, 4, -135, 135, ui.mix(skyAt(y), ui.WHITE, 0.18))
+  part = math.max(0, math.min(1, part))
+  if part > 0 then ui.arc(x, y, 31, 4, -135, -135 + 270 * part, color) end
+  ui.write(x, y + 17, name, 1, ui.LIGHT)
 end
 
+-- Page 2. Four dials: feels like, humidity, chance of rain and wind, and the UV under them.
 local function drawDetails()
-  ui.label(58, "FEELS LIKE", ui.LIGHT)
-  temperature(120, 92, degrees(weather.feels), 4, ui.WHITE)
-  gauge(78, 158, weather.humidity / 100, string.format("%d%%", math.floor(weather.humidity + 0.5)), "Humidity", DROP)
-  gauge(162, 158, weather.wind / 60, tostring(math.floor(weather.wind + 0.5)), "Wind km/h", ui.LIGHT)
+  local today = weather.days[1] or {}
+  local feels = degrees(weather.feels)
+  dial(80, 96, (weather.feels + 10) / 50, "FEELS", ui.mix(COOL, WARM, (weather.feels + 5) / 40))
+  degreeText(80, 92, feels, 2, ui.WHITE)
+
+  local humidity = math.floor(weather.humidity + 0.5)
+  dial(160, 96, humidity / 100, "HUMID", DROP)
+  ui.write(160, 92, humidity .. "%", 2, ui.WHITE)
+
+  local rain = today.rain and math.floor(today.rain + 0.5)
+  dial(80, 166, (rain or 0) / 100, "RAIN", DROP)
+  ui.write(80, 162, rain and rain .. "%" or "-", 2, ui.WHITE)
+
+  local wind = math.floor(weather.wind + 0.5)
+  dial(160, 166, wind / 60, "KM/H", ui.LIGHT)
+  ui.write(160, 162, tostring(wind), 2, ui.WHITE)
+
+  local uv = today.uv and math.floor(today.uv + 0.5)
+  if uv then
+    local word, color = "LOW", UV_LOW
+    if uv >= 8 then word, color = "VERY HIGH", UV_TOP elseif uv >= 6 then word, color = "HIGH", UV_HIGH
+    elseif uv >= 3 then word, color = "MODERATE", UV_MID end
+    ui.label(212, "UV " .. uv .. "  " .. word, color)
+  end
 end
 
+-- Page 3. A row for today and each of the next three days: the day, its weather, and a bar from
+-- its low to its high, all on one scale so the days can be compared at a glance.
 local function drawDays()
-  local shown = 0
-  for i = 2, 4 do
+  local lo, hi
+  for i = 1, 4 do
+    local day = weather.days[i]
+    if day then lo, hi = math.min(lo or day.low, day.low), math.max(hi or day.high, day.high) end
+  end
+  if not lo then
+    ui.text(120, "No forecast", ui.LIGHT)
+    return
+  end
+  local span = math.max(1, hi - lo)
+  local left, right = 124, 170   -- the bars
+  for i = 1, 4 do
     local day = weather.days[i]
     if day then
-      local x = 120 + (i - 3) * 64
-      ui.write(x, 70, weekday(day.date), 1, ui.LIGHT)
-      icon(kind(day.code), true, x, 112, 0.55)
-      temperature(x, 156, degrees(day.high), 3, ui.WHITE)
-      ui.write(x, 182, tostring(degrees(day.low)), 1, ui.GREY)
-      shown = shown + 1
+      local y = 70 + (i - 1) * 37
+      ui.write(46, y, i == 1 and "Today" or weekday(day.date), 1, i == 1 and ui.WHITE or ui.LIGHT)
+      icon(kind(day.code), true, 80, y - 2, 0.36)
+      ui.write(104, y, tostring(degrees(day.low)), 2, ui.mix(COOL, ui.WHITE, 0.4))
+      ui.stroke(left, y, right, y, 6, ui.mix(skyAt(y), ui.WHITE, 0.14))
+      local x1 = left + (day.low - lo) / span * (right - left)
+      local x2 = left + (day.high - lo) / span * (right - left)
+      ui.stroke(x1, y, math.max(x1 + 0.5, x2), y, 6, ui.mix(COOL, WARM, (day.high - lo) / span))
+      ui.write(190, y, tostring(degrees(day.high)), 2, ui.WHITE)
     end
   end
-  if shown == 0 then ui.text(120, "No forecast", ui.LIGHT) end
+end
+
+-- ---------- The sun ----------
+
+local function minutes(text)  -- "2026-11-30T05:41" to minutes since midnight
+  if type(text) ~= "string" then return nil end
+  local h, m = text:match("T(%d+):(%d+)")   -- two values: kept apart from "and", which would drop one
+  if not h then return nil end
+  return tonumber(h) * 60 + tonumber(m)
+end
+
+local function clockText(mins)
+  mins = math.floor(mins) % 1440
+  return string.format("%02d:%02d", mins // 60, mins % 60)
+end
+
+local function lengthText(mins)
+  mins = math.floor(mins + 0.5)
+  if mins < 60 then return mins .. "m" end
+  return (mins // 60) .. "h " .. (mins % 60) .. "m"
+end
+
+-- The sun's path from sunrise to sunset over a horizon, and where it is now.
+local function drawSun()
+  local today = weather.days[1] or {}
+  local rise, set, nowAt = minutes(today.rise), minutes(today.set), minutes(weather.time)
+  if not (rise and set and nowAt) then
+    ui.text(120, "No sun times", ui.LIGHT)
+    return
+  end
+  nowAt = (nowAt + (system.millis() - weather.at) / 60000) % 1440
+  local cx, cy, r = 120, 158, 82
+  local p = (nowAt - rise) / math.max(1, set - rise)
+  local up = p >= 0 and p <= 1
+  local track = ui.mix(skyAt(cy), ui.WHITE, 0.2)
+  ui.arc(cx, cy, r, 2, -90, 90, track)
+  ui.stroke(cx - r - 14, cy, cx + r + 14, cy, 1.5, ui.mix(skyAt(cy), ui.WHITE, 0.4))
+  if up then
+    local angle = -90 + 180 * p
+    if p > 0.01 then ui.arc(cx, cy, r, 3, -90, angle, SUNGLOW) end
+    local sx, sy = ui.at(angle, r - 1, cx, cy)
+    ui.circle(sx, sy, 13, ui.mix(skyAt(sy), SUNGLOW, 0.35))
+    ui.circle(sx, sy, 8, SUN)
+    ui.label(108, "DAYLIGHT LEFT", ui.LIGHT)
+    ui.write(120, 132, lengthText(set - nowAt), 3, ui.WHITE)
+  else
+    moon(cx, 88, 0.6)
+    local nextRise = minutes((weather.days[2] or {}).rise) or rise
+    local wait = nowAt < rise and rise - nowAt or 1440 - nowAt + nextRise
+    ui.label(108, "SUNRISE IN", ui.LIGHT)
+    ui.write(120, 132, lengthText(wait), 3, ui.WHITE)
+  end
+  ui.write(cx - r + 6, cy + 16, clockText(rise), 1, SUN)
+  ui.write(cx + r - 6, cy + 16, clockText(set), 1, SUNGLOW)
+  ui.label(196, "DAY " .. string.upper(lengthText(set - rise)), ui.GREY)
 end
 
 function draw()
@@ -351,7 +513,15 @@ function draw()
     if flash > 0 then flash = flash - 1 elseif math.random() < 0.01 then flash = 6 end
   end
   drawSky(what, weather.day, flash > 0 and (flash % 2 == 0 and 0.5 or 0.15) or 0)
-  if page == 1 then drawNow(what) elseif page == 2 then drawDetails() else drawDays() end
+  if page == 1 then
+    drawNow(what)
+  elseif page == 2 then
+    drawDetails()
+  elseif page == 3 then
+    drawDays()
+  else
+    drawSun()
+  end
   dots()
 end
 
