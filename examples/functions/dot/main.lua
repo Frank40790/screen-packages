@@ -1,6 +1,8 @@
 -- Dot: a little jelly creature, looked after from the package's own page on the phone.
 --   Tap near it     it hops over to have a look
 --   Tap on it       it giggles
+--   Hold on it      a pet: it loves that, and hearts float up
+--   Swipe           fling it across the screen, wheee
 --   Leave it        it gets sleepy, and falls asleep: tap to wake it
 --   Shake           it gets dizzy
 --   Feed (phone)    a snack drops in, and it chases it
@@ -73,6 +75,29 @@ function tap(tx, ty)
   end
 end
 
+-- A finger held still: on it, a pet; anywhere else, it comes over to see.
+function hold(hx, hy)
+  lookX, lookY = hx, hy
+  if (hx - x) ^ 2 + (hy - y) ^ 2 < (size() * 1.2) ^ 2 then
+    feel("loved", 2.5)
+    wobble = 0.6
+  else
+    tap(hx, hy)
+  end
+end
+
+-- A swipe flings it that way, and it bounces off the edge.
+local FLING = { left = { -1, 0 }, right = { 1, 0 }, up = { 0, -1 }, down = { 0, 1 } }
+
+function swipe(direction)
+  local way = FLING[direction]
+  if not way then return end
+  vx, vy = vx + way[1] * 650, vy + way[2] * 650
+  lookX, lookY = x + way[1] * 100, y + way[2] * 100
+  wobble = 1
+  feel("surprised", 0.7)
+end
+
 local function feed()
   crumb = { x = math.random(50, 190), y = 20, vy = 0, sway = math.random() * 6 }
   feel("hungry")
@@ -133,6 +158,9 @@ local function updateMood(dt)
     elseif idle > 25 and idle <= 40 then
       mood = "sleepy"
     end
+  end
+  if mood == "loved" and math.random() < dt * 5 then
+    add("heart", x + math.random(-15, 15), y - size() * 0.7, math.random(-20, 20), -35 - math.random() * 25, 1.6)
   end
   if mood == "asleep" and math.random() < dt * 0.8 then
     add("z", x + size() * 0.5, y - size() * 0.6, 12, -22, 2.2)
@@ -208,6 +236,7 @@ local function drawBody(R, color)
 end
 
 local function drawFace(R)
+  local joy = mood == "giggle" or mood == "loved"
   local ex, ey, er = R * 0.33, y - R * 0.12, math.max(3, R * 0.17)
   local dx, dy = lookX - x, lookY - ey
   local d = math.max(1, math.sqrt(dx * dx + dy * dy))
@@ -217,7 +246,7 @@ local function drawFace(R)
 
   for side = -1, 1, 2 do
     local cx = x + side * ex
-    if mood == "giggle" then        -- ^ ^
+    if joy then                     -- ^ ^
       ui.stroke(cx - er, ey + er * 0.3, cx, ey - er * 0.5, w, INK)
       ui.stroke(cx, ey - er * 0.5, cx + er, ey + er * 0.3, w, INK)
     elseif closed then
@@ -238,7 +267,7 @@ local function drawFace(R)
     end
   end
 
-  if mood == "giggle" or mood == "hungry" then
+  if joy or mood == "hungry" then
     for side = -1, 1, 2 do ui.circle(x + side * R * 0.55, y + R * 0.12, R * 0.12, ui.mix(BLUSH, ui.WHITE, 0.2)) end
   end
 
@@ -248,7 +277,7 @@ local function drawFace(R)
   elseif mood == "dizzy" then
     ui.stroke(x - R * 0.15, my, x + R * 0.15, my + 2, w, INK)
   elseif mood ~= "asleep" then
-    ui.arc(x, my - R * 0.06, R * (mood == "giggle" and 0.24 or 0.18), w, 100, 260, INK)
+    ui.arc(x, my - R * 0.06, R * (joy and 0.24 or 0.18), w, 100, 260, INK)
   end
 end
 
@@ -287,7 +316,7 @@ end
 
 local WORDS = {
   happy = "Happy", giggle = "Giggling", surprised = "Surprised", sleepy = "Sleepy",
-  asleep = "Asleep", dizzy = "Dizzy", hungry = "Hungry",
+  asleep = "Asleep", dizzy = "Dizzy", hungry = "Hungry", loved = "Loved",
 }
 
 -- From page.html. Whatever is returned goes back to the page.

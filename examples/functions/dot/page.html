@@ -23,7 +23,7 @@
   var $ = function (id) { return document.getElementById(id) }, size = $('size'), held = 0;
   var COLORS = [[127, 163, 91], [230, 230, 230], [255, 120, 90], [90, 150, 255],
                 [255, 196, 70], [190, 120, 255], [255, 130, 190], [80, 220, 200]];
-  var FACES = { Happy: ':)', Giggling: '^_^', Surprised: ':O', Sleepy: '-_-', Asleep: 'zzz', Dizzy: '@_@', Hungry: ':o' };
+  var FACES = { Happy: ':)', Giggling: '^_^', Surprised: ':O', Sleepy: '-_-', Asleep: 'zzz', Dizzy: '@_@', Hungry: ':o', Loved: '<3' };
   function paint() {
     $('shown').textContent = size.value;
     size.style.setProperty('--v', (size.value - size.min) / (size.max - size.min) * 100 + '%');

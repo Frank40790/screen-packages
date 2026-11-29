@@ -1,7 +1,7 @@
 {
   "id": "sensors",
   "name": "Sensors",
-  "version": "1.4",
+  "version": "1.5",
   "api": 1,
   "kind": "function",
   "uses": ["motion", "system"]

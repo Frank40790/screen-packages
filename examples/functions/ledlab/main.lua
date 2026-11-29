@@ -3,9 +3,12 @@
 --   Tap the outer ring      choose that colour, from the wheel round the edge
 --   Tap the light           on or off
 --   Tap  -  or  +           less or more of the setting named at the top
+--   Swipe up or down        the same: more or less of that setting
 --   Tap the name at the top the next setting: brightness, speed, saturation, second colour
---   Tap left or right of the mode name   the mode before or after
---   Shake                   surprise me: a mode and colours at random
+--   Tap the mode name       the next mode
+--   Swipe left or right     the next mode, or the one before
+--   Hold, or shake          surprise me: a mode and colours at random
+-- The top 48 pixels belong to the hub's back arrow, so nothing there is for tapping.
 -- A sleep timer on the phone fades the light out. It goes back to what the hub shows when it closes.
 
 local MODES = { "Solid", "Breathe", "Fade", "Rainbow", "Blink", "Candle", "Heartbeat", "Party", "Police", "Storm", "Firefly" }
@@ -17,7 +20,7 @@ local ABOUT = {
   Blink = "On and off",
   Candle = "A flickering flame",
   Heartbeat = "Lub-dub, lub-dub",
-  Party = "A new colour each beat",
+  Party = "New colour each beat",
   Police = "Red and blue",
   Storm = "Lightning in the dark",
   Firefly = "Glows here and there",
@@ -71,7 +74,7 @@ local ADJUST = {
   { id = "hue2", name = "2ND COLOUR", words = "Second colour", step = 15, low = 0, high = 360, wrap = true },
 }
 local adjust = 1
-local pressed = { minus = 0, plus = 0, left = 0, right = 0, top = 0 }  -- seconds each control stays lit
+local pressed = { minus = 0, plus = 0, top = 0, mode = 0 }  -- seconds each control stays lit
 
 -- Hue 0 to 360, saturation and value 0 to 1, to 0 to 255 each.
 local function hsv(h, s, v)
@@ -271,7 +274,7 @@ function tap(x, y)
     saved.hue = math.floor((math.deg(math.atan(dx, -dy)) + 360) % 360)
     saved.on = true
     picked = 1
-  elseif y < 64 then                    -- the name of the setting
+  elseif y < 76 then                    -- the name of the setting (taps above 48 never arrive)
     pressed.top = 0.25
     nextSetting()
   elseif y < 140 and math.abs(dx) > 44 then
@@ -283,10 +286,29 @@ function tap(x, y)
     if saved.on and saved.brightness == 0 then saved.brightness = 50 end
     say(saved.on and "On" or "Off")
   else                                  -- the mode name
-    local way = dx < 0 and -1 or 1
-    pressed[way < 0 and "left" or "right"] = 0.25
-    stepMode(way)
+    pressed.mode = 0.25
+    stepMode(1)
   end
+end
+
+function swipe(direction)
+  if direction == "left" then
+    pressed.mode = 0.25
+    stepMode(1)
+  elseif direction == "right" then
+    pressed.mode = 0.25
+    stepMode(-1)
+  elseif direction == "up" then
+    pressed.plus = 0.25
+    nudge(1)
+  elseif direction == "down" then
+    pressed.minus = 0.25
+    nudge(-1)
+  end
+end
+
+function hold(x, y)
+  surprise()
 end
 
 -- ---------- Drawing ----------
@@ -332,7 +354,7 @@ local function drawSetting(shown)
   if p > 0 then ui.arc(120, 120, 106, 3, -50, -50 + 100 * p, saved.on and color or ui.DIM) end
   local x, y = point(104.5, -50 + 100 * p)
   ui.circle(x, y, 3, saved.on and ui.WHITE or ui.DIM)
-  ui.label(42, a.name .. "  " .. valueText(a), pressed.top > 0 and ui.WHITE or ui.GREY)
+  ui.label(60, a.name .. "  " .. valueText(a), pressed.top > 0 and ui.WHITE or ui.GREY)
 end
 
 -- A round - or + button.
@@ -342,20 +364,10 @@ local function drawButton(x, y, plus, lit)
   if plus then ui.stroke(x, y - 6, x, y + 6, 2.5, ui.WHITE) end
 end
 
--- A small arrow either side of the mode name: < or >.
-local function drawChevron(x, y, way, lit)
-  local color = lit and ui.WHITE or ui.DIM
-  ui.stroke(x + way * 4, y - 6, x - way * 3, y, 2.5, color)
-  ui.stroke(x - way * 3, y, x + way * 4, y + 6, 2.5, color)
-end
-
--- The light itself: a glowing orb, its halo spreading as it gets brighter.
+-- The light itself: an orb as bright as the light is.
 local function drawOrb(shown)
   local cx, cy = 120, 104
   local glow = 0.12 + 0.88 * level
-  for i = 4, 1, -1 do
-    ui.circle(cx, cy, 32 + i * 6 * glow, ui.mix(ui.BLACK, shown, glow * (0.22 - i * 0.04)))
-  end
   ui.circle(cx, cy, 32, ui.mix(ui.BLACK, shown, 0.15 + 0.85 * level))
   ui.circle(cx - 10, cy - 11, 7, ui.mix(ui.mix(ui.BLACK, shown, 0.15 + 0.85 * level), ui.WHITE, 0.35 * glow))
   if not saved.on then ui.write(cx, cy, "OFF", 1, ui.GREY) end
@@ -383,13 +395,16 @@ function draw()
   drawButton(52, 104, false, pressed.minus > 0)
   drawButton(188, 104, true, pressed.plus > 0)
   if sleepAt then
-    ui.label(60, "SLEEP " .. math.ceil((sleepAt - seconds) / 60) .. " MIN", ui.DIM)
+    ui.label(143, "SLEEP " .. math.ceil((sleepAt - seconds) / 60) .. " MIN", ui.DIM)
   end
-  drawChevron(56, 164, -1, pressed.left > 0)
-  drawChevron(184, 164, 1, pressed.right > 0)
-  ui.heading(164, saved.mode, ui.WHITE)
+  ui.heading(164, saved.mode, pressed.mode > 0 and saved.on and shown or ui.WHITE)
   local words = noteFor > 0 and note or (saved.on and ABOUT[saved.mode] or "Light off")
-  ui.text(188, words, noteFor > 0 and ui.LIGHT or ui.GREY)
+  local color = noteFor > 0 and ui.LIGHT or ui.GREY
+  if ui.measure(words) > ui.width(188) - 30 then
+    ui.write(120, 188, words, 1, color)  -- smaller, rather than run off the edge
+  else
+    ui.text(188, words, color)
+  end
   drawModes(shown)
 end
 

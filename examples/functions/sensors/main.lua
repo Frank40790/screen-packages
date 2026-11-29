@@ -1,4 +1,5 @@
--- Shows the board's own sensors. Tap for the next one; the phone shows them all.
+-- Shows the board's own sensors. Tap or swipe left for the next one, swipe right for the one
+-- before; the phone shows them all.
 --   Motion  a spirit level: the bubble floats to the high side, and turns green when it is flat
 --   Chip    a gauge from cool to hot, and the last minute under it
 --   Wi-Fi   signal bars, and the last minute under them
@@ -64,6 +65,14 @@ function tap()
   nextPage()
 end
 
+function swipe(direction)
+  if direction == "left" then
+    nextPage()
+  elseif direction == "right" then
+    page = (page - 2) % #PAGES + 1
+  end
+end
+
 local function degrees(c)
   c = c or celsius
   return saved.unit == "F" and c * 9 / 5 + 32 or c
@@ -126,18 +135,18 @@ end
 -- ---------- The pages ----------
 
 local function drawMotion()
-  local cx, cy = 120, 116
+  local cx, cy = 120, 124
   local angle = tilt()
   local flat = angle < 2
   -- the glass of the level, with rings and a cross to aim for
-  ui.circle(cx, cy, 72, GLASS)
-  ui.ring(cx, cy, 72, 2, ui.DIM)
-  ui.ring(cx, cy, 48, 1, ui.DARK)
-  ui.stroke(cx - 66, cy, cx + 66, cy, 1, ui.DARK)
-  ui.stroke(cx, cy - 66, cx, cy + 66, 1, ui.DARK)
+  ui.circle(cx, cy, 66, GLASS)
+  ui.ring(cx, cy, 66, 2, ui.DIM)
+  ui.ring(cx, cy, 44, 1, ui.DARK)
+  ui.stroke(cx - 60, cy, cx + 60, cy, 1, ui.DARK)
+  ui.stroke(cx, cy - 60, cx, cy + 60, 1, ui.DARK)
   ui.ring(cx, cy, 18, 2, flat and GREEN or ui.DIM)
   -- the bubble, with a glint
-  local px, py = cx + bx * 56, cy + by * 56
+  local px, py = cx + bx * 50, cy + by * 50
   local color = flat and GREEN or BUBBLE
   ui.circle(px, py, 15, ui.mix(GLASS, color, 0.35))
   ui.circle(px, py, 12, color)
@@ -154,10 +163,12 @@ local function drawChip()
   local p = (celsius - COOL) / (HOT - COOL)
   local steps = 26
   for i = 0, steps - 1 do
-    local a, b = from + (to - from) * i / steps, from + (to - from) * (i + 1) / steps
-    local color = heat(i / (steps - 1))
-    local lit = (i + 0.5) / steps <= p
-    ui.arc(120, 120, 104, 10, a + 0.6, b - 0.6, lit and color or ui.mix(ui.BLACK, color, 0.18))
+    if i ~= 12 and i ~= 13 then  -- leave the top clear for the back arrow
+      local a, b = from + (to - from) * i / steps, from + (to - from) * (i + 1) / steps
+      local color = heat(i / (steps - 1))
+      local lit = (i + 0.5) / steps <= p
+      ui.arc(120, 120, 104, 10, a + 0.6, b - 0.6, lit and color or ui.mix(ui.BLACK, color, 0.18))
+    end
   end
   local nx, ny = point(120, 120, 99, from + (to - from) * math.max(0, math.min(1, p)))
   ui.circle(nx, ny, 8, ui.WHITE)
@@ -175,21 +186,21 @@ end
 
 local function drawWifi()
   local bars, word, color = quality(signal)
-  local cx, cy = 120, 138
+  local cx, cy = 120, 146
   for i = 1, 4 do
-    ui.arc(cx, cy, 20 + i * 20, 11, -42, 42, i <= bars and color or ui.DARK)
+    ui.arc(cx, cy, 16 + i * 17, 10, -42, 42, i <= bars and color or ui.DARK)
   end
   ui.circle(cx, cy - 4, 7, bars > 0 and color or ui.DARK)
-  ui.label(34, "WI-FI", ui.GREY)
-  ui.heading(164, signal and signal .. " dBm" or "Offline", ui.WHITE)
-  ui.text(186, signal and word or "Not connected", signal and color or ui.GREY)
-  if range(signals) then spark(signals, 84, 156, 198, 214, -95, -35, color) end
+  ui.label(50, "WI-FI", ui.GREY)
+  ui.heading(168, signal and signal .. " dBm" or "Offline", ui.WHITE)
+  ui.text(188, signal and word or "Not connected", signal and color or ui.GREY)
+  if range(signals) then spark(signals, 84, 156, 200, 214, -95, -35, color) end
 end
 
 function draw()
   ui.rect(0, 0, 240, 240, ui.BLACK)
   if page == 1 then
-    ui.label(28, "MOTION", ui.GREY)
+    ui.label(52, "MOTION", ui.GREY)
     drawMotion()
   elseif page == 2 then
     drawChip()
